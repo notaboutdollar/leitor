@@ -1,0 +1,134 @@
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 3;
+export const ZOOM_STEP = 0.25;
+
+export const THEMES = ['light', 'sepia', 'dark'] as const;
+export type ThemeName = (typeof THEMES)[number];
+
+export type FittedPage = {
+  scale: number;
+  cssWidth: number;
+  cssHeight: number;
+};
+
+export function isTheme(value: unknown): value is ThemeName {
+  return typeof value === 'string' && (THEMES as readonly string[]).includes(value);
+}
+
+export function clampPage(page: number, pageCount: number): number {
+  if (pageCount <= 0 || !Number.isFinite(page)) return 1;
+  return Math.min(pageCount, Math.max(1, Math.round(page)));
+}
+
+/** Share of the book already reached. Unopened books stay at 0. */
+export function progressPercent(lastPage: number, pageCount: number, opened: boolean): number {
+  if (!opened || pageCount <= 0) return 0;
+  return Math.round((clampPage(lastPage, pageCount) / pageCount) * 100);
+}
+
+export function sanitizeBookmarks(bookmarks: readonly number[], pageCount: number): number[] {
+  const pages = bookmarks
+    .filter((page) => Number.isFinite(page))
+    .map((page) => clampPage(page, pageCount));
+  return [...new Set(pages)].sort((a, b) => a - b);
+}
+
+export function toggleBookmark(
+  bookmarks: readonly number[],
+  page: number,
+  pageCount: number,
+): number[] {
+  const target = clampPage(page, pageCount);
+  const current = sanitizeBookmarks(bookmarks, pageCount);
+  const next = current.includes(target)
+    ? current.filter((item) => item !== target)
+    : [...current, target];
+  return sanitizeBookmarks(next, pageCount);
+}
+
+export function clampZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  const rounded = Math.round(zoom * 100) / 100;
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, rounded));
+}
+
+export function stepZoom(zoom: number, direction: 'in' | 'out'): number {
+  const delta = direction === 'in' ? ZOOM_STEP : -ZOOM_STEP;
+  return clampZoom(clampZoom(zoom) + delta);
+}
+
+export function displayTitle(metadataTitle: string | null | undefined, fileName: string): string {
+  const fromMeta = metadataTitle?.replaceAll('\0', '').trim();
+  if (fromMeta) return fromMeta;
+  const fromFile = fileName.replace(/\.pdf$/i, '').trim();
+  return fromFile || 'Sem título';
+}
+
+export function bookCountLabel(count: number): string {
+  if (count <= 0) return 'Nenhum livro';
+  if (count === 1) return '1 livro';
+  return `${count} livros`;
+}
+
+export function monogram(title: string): string {
+  const letter = title.trim().charAt(0).toLocaleUpperCase('pt-BR');
+  return letter || 'L';
+}
+
+export function fitPage(input: {
+  pageWidth: number;
+  pageHeight: number;
+  viewWidth: number;
+  viewHeight: number;
+  zoom: number;
+  padding: number;
+}): FittedPage {
+  const pageWidth = Math.max(input.pageWidth, 1);
+  const pageHeight = Math.max(input.pageHeight, 1);
+  const availableWidth = Math.max(1, input.viewWidth - input.padding * 2);
+  const availableHeight = Math.max(1, input.viewHeight - input.padding * 2);
+  const scale = Math.min(availableWidth / pageWidth, availableHeight / pageHeight) * clampZoom(input.zoom);
+  const cssWidth = Math.max(1, Math.round(pageWidth * scale));
+  const cssHeight = Math.max(1, Math.round(cssWidth * (pageHeight / pageWidth)));
+  return { scale, cssWidth, cssHeight };
+}
+
+export function clampOffset(
+  offset: { x: number; y: number },
+  cssWidth: number,
+  cssHeight: number,
+  viewWidth: number,
+  viewHeight: number,
+): { x: number; y: number } {
+  const maxX = Math.max(0, (cssWidth - viewWidth) / 2);
+  const maxY = Math.max(0, (cssHeight - viewHeight) / 2);
+  return {
+    x: clampNumber(offset.x, -maxX, maxX),
+    y: clampNumber(offset.y, -maxY, maxY),
+  };
+}
+
+export function pageOverflows(
+  cssWidth: number,
+  cssHeight: number,
+  viewWidth: number,
+  viewHeight: number,
+): boolean {
+  return cssWidth > viewWidth + 2 || cssHeight > viewHeight + 2;
+}
+
+export function describeOpenError(error: unknown, fileName: string): string {
+  const name =
+    typeof error === 'object' && error !== null && 'name' in error ? String(error.name) : '';
+  if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
+    return 'Sem espaço livre neste aparelho para salvar o PDF.';
+  }
+  if (name === 'PasswordException') return `“${fileName}” está protegido por senha.`;
+  if (name === 'InvalidPDFException') return `“${fileName}” não parece um PDF válido.`;
+  return `Não foi possível abrir “${fileName}”.`;
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(max, Math.max(min, value)) + 0;
+}
