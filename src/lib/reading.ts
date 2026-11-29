@@ -75,6 +75,35 @@ export function monogram(title: string): string {
   return letter || 'L';
 }
 
+/** Pages after the current one, phrased for the progress bar. */
+export function remainingPagesLabel(page: number, pageCount: number): string {
+  const left = Math.max(0, pageCount - clampPage(page, pageCount));
+  if (left === 0) return 'Última página';
+  if (left === 1) return '1 página restante';
+  return `${left} páginas restantes`;
+}
+
+/** The most recently read book, or null when nothing has been opened yet. */
+export function continueReading<T extends { opened: boolean; lastReadAt: number }>(
+  books: readonly T[],
+): T | null {
+  let latest: T | null = null;
+  for (const book of books) {
+    if (!book.opened) continue;
+    if (!latest || book.lastReadAt > latest.lastReadAt) latest = book;
+  }
+  return latest;
+}
+
+export const COVER_TONES = 5;
+
+/** Stable color slot for a book drawn without a cover image. */
+export function coverTone(title: string): number {
+  let hash = 0;
+  for (const char of title) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return hash % COVER_TONES;
+}
+
 export function fitPage(input: {
   pageWidth: number;
   pageHeight: number;

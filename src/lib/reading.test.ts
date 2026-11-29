@@ -4,12 +4,16 @@ import {
   clampOffset,
   clampPage,
   clampZoom,
+  continueReading,
+  COVER_TONES,
+  coverTone,
   describeOpenError,
   displayTitle,
   fitPage,
   monogram,
   pageOverflows,
   progressPercent,
+  remainingPagesLabel,
   stepZoom,
   toggleBookmark,
 } from './reading.ts';
@@ -82,6 +86,50 @@ describe('labels', () => {
     expect(monogram('guia')).toBe('G');
     expect(monogram('  épico')).toBe('É');
     expect(monogram('   ')).toBe('L');
+  });
+
+  it('counts the pages left after the current one', () => {
+    expect(remainingPagesLabel(3, 6)).toBe('3 páginas restantes');
+    expect(remainingPagesLabel(5, 6)).toBe('1 página restante');
+    expect(remainingPagesLabel(6, 6)).toBe('Última página');
+    expect(remainingPagesLabel(40, 6)).toBe('Última página');
+    expect(remainingPagesLabel(1, 1)).toBe('Última página');
+    expect(remainingPagesLabel(0, 120)).toBe('119 páginas restantes');
+  });
+});
+
+describe('continueReading', () => {
+  it('picks the most recently read opened book', () => {
+    const books = [
+      { id: 'new', opened: false, lastReadAt: 0 },
+      { id: 'old', opened: true, lastReadAt: 10 },
+      { id: 'recent', opened: true, lastReadAt: 30 },
+      { id: 'mid', opened: true, lastReadAt: 20 },
+    ];
+    expect(continueReading(books)?.id).toBe('recent');
+  });
+
+  it('falls back to the first opened book without timestamps, and to null', () => {
+    const legacy = [
+      { id: 'a', opened: false, lastReadAt: 0 },
+      { id: 'b', opened: true, lastReadAt: 0 },
+      { id: 'c', opened: true, lastReadAt: 0 },
+    ];
+    expect(continueReading(legacy)?.id).toBe('b');
+    expect(continueReading([{ id: 'a', opened: false, lastReadAt: 0 }])).toBeNull();
+    expect(continueReading([])).toBeNull();
+  });
+});
+
+describe('coverTone', () => {
+  it('is stable and stays within the palette', () => {
+    expect(coverTone('Guia de leitura')).toBe(coverTone('Guia de leitura'));
+    for (const title of ['', 'A', 'Memórias', 'Atlas das nuvens', 'Ω']) {
+      const tone = coverTone(title);
+      expect(Number.isInteger(tone)).toBe(true);
+      expect(tone).toBeGreaterThanOrEqual(0);
+      expect(tone).toBeLessThan(COVER_TONES);
+    }
   });
 });
 

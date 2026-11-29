@@ -1,23 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Library } from './components/Library.tsx';
+import { IconBookOpen } from './components/Icons.tsx';
 import { idbKv } from './lib/idbKv.ts';
 import { createLibrary, type BookMeta, type Library as LibraryApi } from './lib/libraryStore.ts';
 import type { ThemeName } from './lib/reading.ts';
+import { readThemeHint, writeThemeHint } from './lib/themeHint.ts';
 
 const Reader = lazy(() => import('./components/Reader.tsx'));
 
 type Screen = { name: 'library' } | { name: 'reader'; id: string };
 
-const themeColor: Record<ThemeName, string> = {
-  light: '#e5dfd3',
-  sepia: '#e7d3ae',
-  dark: '#0c0b0a',
-};
-
 export default function App() {
   const [library] = useState<LibraryApi>(() => createLibrary(idbKv));
   const [books, setBooks] = useState<BookMeta[] | null>(null);
-  const [theme, setTheme] = useState<ThemeName>('dark');
+  const [theme, setTheme] = useState<ThemeName>(() => readThemeHint() ?? 'dark');
   const [storageError, setStorageError] = useState(false);
   const [screen, setScreen] = useState<Screen>(() => {
     const id = readerIdFromHistory();
@@ -31,6 +28,7 @@ export default function App() {
         if (!active) return;
         setBooks(nextBooks);
         setTheme(nextTheme);
+        writeThemeHint(nextTheme);
       })
       .catch(() => {
         if (active) setStorageError(true);
@@ -49,10 +47,19 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  // The theme tints the whole document, so the page behind the app (and the
+  // browser's scrollbars and overscroll) match before the next paint.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (!(meta instanceof HTMLMetaElement)) return;
-    meta.content = screen.name === 'reader' ? themeColor[theme] : '#100e0c';
+    if (meta instanceof HTMLMetaElement) {
+      const token = screen.name === 'reader' ? '--stage' : '--bg';
+      const color = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+      if (color) meta.content = color;
+    }
     if (screen.name === 'library') {
       document.title = 'Leitor';
       return;
@@ -67,8 +74,15 @@ export default function App() {
 
   const changeTheme = useCallback(
     (next: ThemeName) => {
-      setTheme(next);
+      writeThemeHint(next);
       void library.setTheme(next);
+      // Cross-fade the whole interface into the new tint where supported.
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (calm || typeof document.startViewTransition !== 'function') {
+        setTheme(next);
+        return;
+      }
+      document.startViewTransition(() => flushSync(() => setTheme(next)));
     },
     [library],
   );
@@ -84,12 +98,14 @@ export default function App() {
   }, []);
 
   return (
-    <main className="app">
+    <main className="app" data-theme={theme}>
       {screen.name === 'library' ? (
         <Library
           library={library}
           books={books}
           storageError={storageError}
+          theme={theme}
+          onTheme={changeTheme}
           onBooks={setBooks}
           onOpen={openBook}
         />
@@ -97,7 +113,12 @@ export default function App() {
         <Suspense
           fallback={
             <div className="reader" data-theme={theme}>
-              <p className="reader-message">Abrindo livro…</p>
+              <div className="reader-fallback">
+                <div className="reader-wait">
+                  <IconBookOpen className="icon loader-book" />
+                  <p className="reader-message">Abrindo livro…</p>
+                </div>
+              </div>
             </div>
           }
         >

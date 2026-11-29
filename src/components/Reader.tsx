@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ReaderChrome } from './ReaderChrome.tsx';
-import { IconBack } from './Icons.tsx';
+import { IconBack, IconBookOpen } from './Icons.tsx';
 import { loadPdf, releasePdf } from '../lib/pdf.ts';
 import type { BookMeta, Library } from '../lib/libraryStore.ts';
 import {
@@ -13,6 +13,7 @@ import {
   type ThemeName,
 } from '../lib/reading.ts';
 import { usePageRenderer } from '../reader/usePageRenderer.ts';
+import { usePageTurn } from '../reader/usePageTurn.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
 type ReaderProps = {
@@ -35,6 +36,7 @@ export default function Reader({
   onBack,
 }: ReaderProps) {
   const shellRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tapRef = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
@@ -183,6 +185,7 @@ export default function Reader({
     dpr,
     canvasRef,
   });
+  usePageTurn(sheetRef, page, status === 'ready');
 
   const overflows = fit
     ? pageOverflows(fit.cssWidth, fit.cssHeight, view.width, view.height)
@@ -320,13 +323,17 @@ export default function Reader({
             <IconBack />
             <span>Biblioteca</span>
           </button>
-          <p className="reader-message">Abrindo livro…</p>
+          <div className="reader-wait">
+            <IconBookOpen className="icon loader-book" />
+            <p className="reader-message">Abrindo livro…</p>
+          </div>
         </div>
       )}
       {!error && ready && (
         <>
           <div className="stage">
             <div
+              ref={sheetRef}
               className="sheet"
               data-hidden={sheetHidden ? 'true' : 'false'}
               style={

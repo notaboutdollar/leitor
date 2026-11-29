@@ -1,6 +1,6 @@
 # Leitor
 
-Leitor is an offline PDF reader for the browser. The interface is in Brazilian Portuguese. Books, reading position, zoom, bookmarks, and the theme stay in this browser (IndexedDB). There is no account, server, or database.
+Leitor is an offline PDF reader for the browser. The interface is in Brazilian Portuguese. Books, reading position, zoom, bookmarks, and the theme stay in this browser (IndexedDB; a copy of the theme also sits in localStorage so the first frame opens in it). There is no account, server, or database.
 
 ## Run
 
@@ -23,12 +23,14 @@ The dev server does not register a service worker. Offline use and installation 
 
 A six-page sample lives at `fixtures/notas-de-campo.pdf`. Regenerate it with `node scripts/make-sample-pdf.mjs`.
 
+The app icons (`public/icon.svg`, `public/favicon.svg`, and the PNGs in the manifest) come from one drawing in `scripts/make-icons.mjs`. Run `node scripts/make-icons.mjs` to redraw them; it renders the PNGs with a Chromium-based browser (set `CHROME_PATH` if it is not found). The browser check in `scripts/e2e.mjs` reads `CHROME_PATH` and `LEITOR_ARTIFACTS` the same way.
+
 ## What it does
 
-- Library with file picker and desktop drag-and-drop, cover of page 1, title, and percent read
-- One page at a time, fitted to the screen, with the next page drawn ahead of the turn
+- Library as a shelf: covers of page 1 with a thin progress bar under each, "Continuar lendo" for the book read last, file picker and desktop drag-and-drop
+- One page at a time, fitted to the screen, with the next page drawn ahead of the turn and a short slide when it turns (a fade with reduced motion)
 - Tap the side thirds, swipe, or use the arrow keys to turn; tap the center for the bars
-- Light, sepia, and dark themes (sepia and dark are filters on the page)
+- Light, sepia, and dark themes that tint the whole interface, picked from swatches in the reader or at the foot of the library (on the page, sepia is a paper tone and dark inverts it)
 - Zoom buttons and pinch, remembered per book; when the page is larger than the screen, drag to pan
 - Bookmark the current page and jump back to it
 - Sharp rendering on high-density screens

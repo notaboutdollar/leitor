@@ -1,28 +1,44 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { BookCover } from './BookCover.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
-import { IconShelf, IconTrash } from './Icons.tsx';
+import { IconAlert, IconArrowRight, IconPlus, IconTrash, LogoMark } from './Icons.tsx';
+import { ThemePicker } from './ThemePicker.tsx';
 import type { BookMeta, Library as LibraryApi } from '../lib/libraryStore.ts';
 import {
   bookCountLabel,
+  continueReading,
   describeOpenError,
   displayTitle,
-  monogram,
   progressPercent,
+  remainingPagesLabel,
+  type ThemeName,
 } from '../lib/reading.ts';
 
 type LibraryProps = {
   library: LibraryApi;
   books: BookMeta[] | null;
   storageError: boolean;
+  theme: ThemeName;
+  onTheme: (theme: ThemeName) => void;
   onBooks: (books: BookMeta[]) => void;
   onOpen: (id: string) => void;
 };
 
-export function Library({ library, books, storageError, onBooks, onOpen }: LibraryProps) {
+export function Library({
+  library,
+  books,
+  storageError,
+  theme,
+  onTheme,
+  onBooks,
+  onOpen,
+}: LibraryProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const depth = useRef(0);
   const toastTimer = useRef(0);
   const mounted = useRef(true);
+  const continueId = useId();
+  const shelfId = useId();
   const [dragging, setDragging] = useState(false);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -130,105 +146,144 @@ export function Library({ library, books, storageError, onBooks, onOpen }: Libra
   }
 
   const count = books?.length ?? 0;
+  const busy = busyLabel !== null;
+  const shelfReady = !storageError && books !== null && books.length > 0;
+  const empty = !storageError && books?.length === 0;
+  const current = shelfReady ? continueReading(books) : null;
+  const shelf = shelfReady ? books.filter((book) => book.id !== current?.id) : [];
+
+  function addButton(className: string) {
+    return (
+      <button
+        type="button"
+        className={className}
+        disabled={busy || storageError}
+        onClick={() => inputRef.current?.click()}
+      >
+        {busy ? <span className="spinner" aria-hidden="true" /> : <IconPlus />}
+        {busyLabel ?? (
+          <span>
+            Adicionar<span className="add-extra"> PDF</span>
+          </span>
+        )}
+      </button>
+    );
+  }
 
   return (
     <section
       className="library"
-      aria-busy={busyLabel !== null}
+      aria-busy={busy}
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className="library-inner">
-        <header className="library-header">
-          <div className="brand">
-            <span className="mark" aria-hidden="true">
-              <IconShelf />
-            </span>
-            <div>
-              <h1>Leitor</h1>
-              <p>{books === null ? 'Neste aparelho' : `${bookCountLabel(count)} neste aparelho`}</p>
+      <div className="library-scroll">
+        <div className="library-inner">
+          <header className="library-header">
+            <div className="brand">
+              <LogoMark className="brand-mark" />
+              <div className="brand-text">
+                <h1 className="wordmark">Leitor</h1>
+                <p className="brand-sub">
+                  {books === null ? 'Neste aparelho' : `${bookCountLabel(count)} neste aparelho`}
+                </p>
+              </div>
             </div>
+            {!empty && addButton('add')}
+            <input
+              ref={inputRef}
+              className="file-input"
+              type="file"
+              accept="application/pdf,.pdf"
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={onInputChange}
+            />
+          </header>
+
+          <div className="library-body">
+            {storageError && (
+              <div className="empty is-error">
+                <span className="empty-badge" aria-hidden="true">
+                  <IconAlert />
+                </span>
+                <h2 className="empty-title">Não foi possível abrir a biblioteca.</h2>
+                <p className="empty-text">
+                  O armazenamento deste navegador está bloqueado. Os PDFs precisam ficar neste
+                  aparelho.
+                </p>
+              </div>
+            )}
+
+            {!storageError && books === null && (
+              <p className="status-line">Abrindo a biblioteca…</p>
+            )}
+
+            {empty && (
+              <div className="empty">
+                <EmptyShelfArt />
+                <h2 className="empty-title">Sua estante está vazia</h2>
+                <p className="empty-text">
+                  Adicione um PDF para começar a ler. No computador, você também pode arrastar o
+                  arquivo para cá.
+                </p>
+                {addButton('add add-large')}
+              </div>
+            )}
+
+            {current && (
+              <section className="continue" aria-labelledby={continueId}>
+                <h2 id={continueId} className="eyebrow">
+                  Continuar lendo
+                </h2>
+                <ContinueCard
+                  book={current}
+                  onOpen={onOpen}
+                  onRemove={() => setPending(current)}
+                />
+              </section>
+            )}
+
+            {shelfReady && (
+              <section className="shelf" aria-labelledby={shelfId}>
+                <h2 id={shelfId} className="section-title">
+                  {current ? 'Também na estante' : 'Sua estante'}
+                </h2>
+                {shelf.length > 0 ? (
+                  <ul className="shelf-grid">
+                    {shelf.map((book) => (
+                      <li key={book.id}>
+                        <BookTile book={book} onOpen={onOpen} onRemove={() => setPending(book)} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="shelf-hint">Os próximos PDFs que você adicionar aparecem aqui.</p>
+                )}
+              </section>
+            )}
           </div>
-          <button
-            type="button"
-            className="add"
-            disabled={busyLabel !== null || storageError}
-            onClick={() => inputRef.current?.click()}
-          >
-            {busyLabel ?? 'Adicionar PDF'}
-          </button>
-          <input
-            ref={inputRef}
-            className="file-input"
-            type="file"
-            accept="application/pdf,.pdf"
-            multiple
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={onInputChange}
-          />
-        </header>
-        <div className="shelf">
-          {storageError && (
-            <div className="empty">
-              <h2>Não foi possível abrir a biblioteca.</h2>
-              <p>O armazenamento deste navegador está bloqueado. Os PDFs precisam ficar neste aparelho.</p>
-            </div>
-          )}
-          {!storageError && books === null && <p className="status-line">Abrindo a biblioteca…</p>}
-          {!storageError && books?.length === 0 && (
-            <div className="empty">
-              <h2>Sua biblioteca está vazia</h2>
-              <p>Toque em Adicionar PDF. No computador, arraste um arquivo para cá.</p>
-            </div>
-          )}
-          {!storageError && books && books.length > 0 && (
-            <ul className="grid">
-              {books.map((book) => {
-                const percent = progressPercent(book.lastPage, book.pageCount, book.opened);
-                return (
-                  <li key={book.id}>
-                    <article className="book">
-                      <button
-                        type="button"
-                        className="open"
-                        aria-label={`${book.title}, ${percent}% lido`}
-                        onClick={() => onOpen(book.id)}
-                      >
-                        <span className="cover">
-                          {book.cover ? (
-                            <img src={book.cover} alt="" />
-                          ) : (
-                            <span className="monogram">{monogram(book.title)}</span>
-                          )}
-                        </span>
-                        <span className="book-title">{book.title}</span>
-                        <span className="progress" aria-hidden="true">
-                          <span className="track">
-                            <span className="fill" style={{ width: `${percent}%` }} />
-                          </span>
-                          <span className="pct">{percent}%</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="remove"
-                        aria-label={`Remover ${book.title}`}
-                        onClick={() => setPending(book)}
-                      >
-                        <IconTrash />
-                      </button>
-                    </article>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+
+          <footer className="colophon">
+            <span className="fleuron" aria-hidden="true" />
+            <p className="colophon-label">Tema</p>
+            <ThemePicker theme={theme} onTheme={onTheme} variant="labeled" />
+            <p className="colophon-note">Seus PDFs ficam só neste aparelho, sem conta e sem nuvem.</p>
+          </footer>
         </div>
       </div>
-      {dragging && <div className="drop-veil">Solte para adicionar à biblioteca</div>}
+
+      {dragging && (
+        <div className="drop-veil">
+          <span className="drop-badge" aria-hidden="true">
+            <IconPlus />
+          </span>
+          <span>Solte para adicionar à biblioteca</span>
+        </div>
+      )}
       {toast && (
         <p className="toast" role="status">
           {toast}
@@ -244,6 +299,105 @@ export function Library({ library, books, storageError, onBooks, onOpen }: Libra
         />
       )}
     </section>
+  );
+}
+
+type BookProps = {
+  book: BookMeta;
+  onOpen: (id: string) => void;
+  onRemove: () => void;
+};
+
+function ContinueCard({ book, onOpen, onRemove }: BookProps) {
+  const percent = progressPercent(book.lastPage, book.pageCount, book.opened);
+  return (
+    <article className="hero">
+      {book.cover && <img className="hero-glow" src={book.cover} alt="" aria-hidden="true" />}
+      <button
+        type="button"
+        className="hero-open"
+        aria-label={`${book.title}, ${percent}% lido`}
+        onClick={() => onOpen(book.id)}
+      >
+        <BookCover title={book.title} src={book.cover} className="hero-cover" />
+        <span className="hero-body">
+          <span className="hero-title">{book.title}</span>
+          <span className="hero-meta">
+            Página {book.lastPage} de {book.pageCount}
+          </span>
+          <span className="hero-progress">
+            <span className="meter">
+              <span className="meter-fill" style={{ width: `${percent}%` }} />
+            </span>
+            <span className="hero-pct">{percent}%</span>
+          </span>
+          <span className="hero-left">{remainingPagesLabel(book.lastPage, book.pageCount)}</span>
+          <span className="hero-cta">
+            Continuar
+            <IconArrowRight />
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="remove hero-remove"
+        aria-label={`Remover ${book.title}`}
+        onClick={onRemove}
+      >
+        <IconTrash />
+      </button>
+    </article>
+  );
+}
+
+function BookTile({ book, onOpen, onRemove }: BookProps) {
+  const percent = progressPercent(book.lastPage, book.pageCount, book.opened);
+  return (
+    <article className="book">
+      <button
+        type="button"
+        className="book-open"
+        aria-label={`${book.title}, ${percent}% lido`}
+        onClick={() => onOpen(book.id)}
+      >
+        <BookCover title={book.title} src={book.cover} />
+        <span className="meter book-meter" aria-hidden="true">
+          <span className="meter-fill" style={{ width: `${percent}%` }} />
+        </span>
+        <span className="book-title">{book.title}</span>
+        <span className="book-meta">{book.opened ? `${percent}%` : 'Novo'}</span>
+      </button>
+      <button
+        type="button"
+        className="remove"
+        aria-label={`Remover ${book.title}`}
+        onClick={onRemove}
+      >
+        <IconTrash />
+      </button>
+    </article>
+  );
+}
+
+function EmptyShelfArt() {
+  return (
+    <svg className="empty-art" viewBox="0 0 220 150" aria-hidden="true">
+      <ellipse className="art-shadow" cx="110" cy="134" rx="78" ry="7" />
+      <path
+        className="art-stack"
+        d="M110 60c-15-9-38-12-63-9v78c25-3 48 0 63 9 15-9 38-12 63-9V51c-25-3-48 0-63 9z"
+      />
+      <path
+        className="art-page"
+        d="M110 54c-15-9-38-12-63-9v78c25-3 48 0 63 9V54zM110 54c15-9 38-12 63-9v78c-25-3-48 0-63 9V54z"
+      />
+      <path
+        className="art-line"
+        d="M60 66c14-1.6 27 0 38 4.4M60 80c14-1.6 27 0 38 4.4M60 94c14-1.6 27 0 38 4.4M60 108c9-1 18-.4 25 1.4M122 70.4c11-4.4 24-6 38-4.4M122 84.4c11-4.4 24-6 38-4.4M122 98.4c11-4.4 24-6 38-4.4"
+      />
+      <path className="art-ribbon" d="M144 47.5h9v94l-4.5-5-4.5 5z" />
+      <path className="art-spark" d="M40 28v10M35 33h10M184 18v8M180 22h8M176 104v6M173 107h6" />
+    </svg>
   );
 }
 

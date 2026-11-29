@@ -16,6 +16,8 @@ export type BookMeta = {
   pageCount: number;
   lastPage: number;
   opened: boolean;
+  /** When the reading position was last saved (0 if never). Picks "Continuar lendo". */
+  lastReadAt: number;
   zoom: number;
   bookmarks: number[];
   cover: string;
@@ -45,7 +47,7 @@ const fileKey = (id: string) => `file:${id}`;
 
 export type Library = ReturnType<typeof createLibrary>;
 
-export function createLibrary(kv: Kv) {
+export function createLibrary(kv: Kv, now: () => number = Date.now) {
   async function readIndex(): Promise<string[]> {
     const raw = await kv.get<unknown>(INDEX_KEY);
     if (!Array.isArray(raw)) return [];
@@ -92,10 +94,11 @@ export function createLibrary(kv: Kv) {
         id: crypto.randomUUID(),
         title: input.title.trim() || displayTitle(null, input.fileName),
         fileName: input.fileName,
-        addedAt: input.addedAt ?? Date.now(),
+        addedAt: input.addedAt ?? now(),
         pageCount: input.pageCount,
         lastPage: 1,
         opened: false,
+        lastReadAt: 0,
         zoom: 1,
         bookmarks: [],
         cover: input.cover,
@@ -123,7 +126,7 @@ export function createLibrary(kv: Kv) {
     },
 
     saveProgress(id: string, page: number) {
-      return patch(id, (book) => ({ ...book, lastPage: page, opened: true }));
+      return patch(id, (book) => ({ ...book, lastPage: page, opened: true, lastReadAt: now() }));
     },
 
     saveZoom(id: string, zoom: number) {
@@ -184,6 +187,7 @@ function normalize(book: BookMeta): BookMeta {
     pageCount,
     lastPage: clampPage(book.lastPage, pageCount),
     opened: Boolean(book.opened),
+    lastReadAt: Number.isFinite(book.lastReadAt) && book.lastReadAt > 0 ? book.lastReadAt : 0,
     zoom: clampZoom(book.zoom),
     bookmarks: sanitizeBookmarks(Array.isArray(book.bookmarks) ? book.bookmarks : [], pageCount),
     cover: typeof book.cover === 'string' ? book.cover : '',

@@ -8,6 +8,7 @@ function sample(partial: Partial<BookMeta> & Pick<BookMeta, 'title' | 'addedAt'>
     pageCount: 6,
     lastPage: 1,
     opened: false,
+    lastReadAt: 0,
     zoom: 1,
     bookmarks: [],
     cover: '',
@@ -67,6 +68,25 @@ describe('library store', () => {
     expect(await library.saveProgress('missing', 2)).toBeNull();
   });
 
+  it('stamps the reading time only when the position is saved', async () => {
+    let clock = 1000;
+    const library = createLibrary(memoryKv(), () => clock);
+    const book = await library.add({
+      title: 'Guia',
+      fileName: 'guia.pdf',
+      pageCount: 6,
+      cover: '',
+      bytes: new Uint8Array([1]),
+    });
+
+    expect(book).toMatchObject({ addedAt: 1000, lastReadAt: 0, opened: false });
+    clock = 2000;
+    expect(await library.saveProgress(book.id, 3)).toMatchObject({ lastReadAt: 2000, opened: true });
+    clock = 3000;
+    expect(await library.saveZoom(book.id, 2)).toMatchObject({ lastReadAt: 2000 });
+    expect(await library.toggleBookmark(book.id, 3)).toMatchObject({ lastReadAt: 2000 });
+  });
+
   it('removes the book and its file', async () => {
     const library = createLibrary(memoryKv());
     const book = await library.add({
@@ -100,6 +120,7 @@ describe('library store', () => {
       pageCount: 0,
       lastPage: 9,
       opened: true,
+      lastReadAt: Number.NaN,
       zoom: 99,
       bookmarks: [4, 1, 1],
     });
@@ -114,6 +135,7 @@ describe('library store', () => {
         pageCount: 1,
         lastPage: 1,
         opened: true,
+        lastReadAt: 0,
         zoom: 3,
         bookmarks: [1],
         cover: '',

@@ -1,6 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/literata/wght.css';
+// Literata with its optical-size axis: display cuts for titles, text cuts below.
+import '@fontsource-variable/literata/opsz.css';
+import '@fontsource-variable/literata/wght-italic.css';
 import '@fontsource-variable/outfit/wght.css';
 import './index.css';
 import App from './App.tsx';

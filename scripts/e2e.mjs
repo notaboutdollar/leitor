@@ -1,13 +1,14 @@
 import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const baseUrl = process.env.LEITOR_URL ?? 'http://127.0.0.1:43123';
-const pdfPath = new URL('../fixtures/notas-de-campo.pdf', import.meta.url).pathname;
-const outDir = '/opt/cursor/artifacts';
+const pdfPath = fileURLToPath(new URL('../fixtures/notas-de-campo.pdf', import.meta.url));
+const outDir = process.env.LEITOR_ARTIFACTS ?? '/opt/cursor/artifacts';
 mkdirSync(outDir, { recursive: true });
 
 const browser = await chromium.launch({
-  executablePath: '/opt/google/chrome/chrome',
+  executablePath: process.env.CHROME_PATH ?? '/opt/google/chrome/chrome',
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 
