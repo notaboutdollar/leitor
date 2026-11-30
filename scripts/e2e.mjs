@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, readdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -56,7 +56,7 @@ try {
   await page.keyboard.press('ArrowRight');
   await page.locator('.reader[data-mode="text"][data-page="2"]').waitFor();
   await page.getByText('Toque na direita para avançar.').waitFor();
-  const scrolled = await page.locator('.turn-over .text-pane').evaluate((node) => node.scrollTop);
+  const scrolled = await page.locator('.text-pane').evaluate((node) => node.scrollTop);
   if (scrolled !== 0) throw new Error(`Text mode did not scroll to the top (scrollTop=${scrolled})`);
 
   await openChrome(page);
@@ -94,7 +94,7 @@ try {
   await page.getByRole('button', { name: 'Aumentar zoom' }).click();
   await page.getByText('125%').waitFor();
   await page.waitForFunction((previous) => {
-    const canvas = document.querySelector('.turn-over .page-canvas.is-shown');
+    const canvas = document.querySelector('.page-canvas.is-shown');
     return canvas && canvas.width > previous && canvas.dataset.painted === '3';
   }, beforeZoom);
   const afterZoom = await canvasPixelWidth(page);
@@ -117,7 +117,7 @@ try {
   if (pageErrors.length > 0) throw new Error(`Page errors:\n${pageErrors.join('\n')}`);
   if (consoleErrors.length > 0) throw new Error(`Console errors:\n${consoleErrors.join('\n')}`);
 
-  await captureCurlEvidence(browser);
+  await testTextSwipe(browser);
   await testPinchZoom(browser);
 
   console.log('e2e ok');
@@ -125,70 +125,35 @@ try {
   await browser.close();
 }
 
-async function captureCurlEvidence(browser) {
+async function testTextSwipe(browser) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    recordVideo: { dir: shotsDir, size: { width: 390, height: 844 } },
+    deviceScaleFactor: 1,
+    hasTouch: true,
+    isMobile: true,
   });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openFixture(page, { mode: 'text' });
+  await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor();
 
-  await holdCurl(page, { progress: 0.58 });
-  await page.screenshot({ path: join(shotsDir, 'curl-texto-dark.png') });
-  await page.mouse.up();
-  await page.locator('.reader[data-page="2"]').waitFor({ timeout: 4000 });
-  await page.locator('.reader:not([data-curl])').waitFor();
-  await page.waitForTimeout(600);
-
-  await setTheme(page, 'sepia');
-  await holdCurl(page, { progress: 0.58 });
-  await page.screenshot({ path: join(shotsDir, 'curl-texto-sepia.png') });
-  await page.mouse.up();
-  await page.locator('.reader[data-page="3"]').waitFor({ timeout: 4000 });
-  await page.locator('.reader:not([data-curl])').waitFor();
-  await page.waitForTimeout(600);
-
-  await openChrome(page);
-  await page.getByRole('button', { name: 'Página', exact: true }).click();
-  await page.locator('.reader[data-mode="page"]').waitFor();
-  await closeChrome(page);
-  await waitForPaintedPage(page, 3);
+  await swipeHorizontal(page, 'next');
+  await page.locator('.reader[data-mode="text"][data-page="2"]').waitFor({ timeout: 4000 });
 
   const before = await page.locator('.reader').getAttribute('data-page');
-  await holdCurl(page, { progress: 0.15 });
-  const mid = Number(await page.locator('.turn').getAttribute('data-curl-progress'));
-  if (!(mid > 0 && mid < 0.3)) throw new Error(`Expected a short curl under the threshold, got ${mid}`);
-  await page.mouse.up();
-  await page.locator('.reader:not([data-curl])').waitFor();
-  if ((await page.locator('.reader').getAttribute('data-page')) !== before) {
-    throw new Error('A short curl should spring back without turning the page');
-  }
-
-  await holdCurl(page, { progress: 0.58 });
-  await page.screenshot({ path: join(shotsDir, 'curl-pagina.png') });
-  await page.mouse.up();
-  await page.locator('.reader[data-page="4"]').waitFor({ timeout: 4000 });
-  await waitForPaintedPage(page, 4);
-
-  await page.locator('.text-pane, .tap').evaluate((node) => {
-    node.style.animation = 'none';
-  }).catch(() => undefined);
+  await dragVertical(page);
   await page.waitForTimeout(200);
-  await page.keyboard.press('ArrowLeft');
-  await page.locator('.reader[data-curl="prev"], .reader[data-page="3"]').waitFor();
-  await waitForPaintedPage(page, 3);
-
-  if (errors.length > 0) throw new Error(`Curl page errors:\n${errors.join('\n')}`);
-  await page.close();
-  await context.close();
-  const videos = readdirSync(shotsDir).filter((name) => name.endsWith('.webm'));
-  if (videos.length > 0) {
-    renameSync(join(shotsDir, videos[videos.length - 1]), join(shotsDir, 'page-turn.webm'));
+  if ((await page.locator('.reader').getAttribute('data-page')) !== before) {
+    throw new Error('A vertical drag in text mode should scroll, not turn the page');
   }
+
+  await swipeHorizontal(page, 'prev');
+  await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor({ timeout: 4000 });
+
+  if (errors.length > 0) throw new Error(`Swipe page errors:\n${errors.join('\n')}`);
+  await context.close();
 }
 
 async function testPinchZoom(browser) {
@@ -213,7 +178,7 @@ async function testPinchZoom(browser) {
   const sample = () =>
     page.evaluate((point) => {
       const sheet = document.querySelector('.sheet');
-      const canvas = document.querySelector('.turn-over .page-canvas.is-shown');
+      const canvas = document.querySelector('.page-canvas.is-shown');
       const rect = sheet?.getBoundingClientRect();
       const context = canvas?.getContext('2d');
       let blank = true;
@@ -233,7 +198,7 @@ async function testPinchZoom(browser) {
         ratioX,
         ratioY,
         blank,
-        shown: document.querySelectorAll('.turn-over .page-canvas.is-shown').length,
+        shown: document.querySelectorAll('.page-canvas.is-shown').length,
       };
     }, focus);
 
@@ -242,9 +207,6 @@ async function testPinchZoom(browser) {
   const cdp = await page.context().newCDPSession(page);
   await pinchWithCdp(cdp, { x: focus.x, y: focus.y, startSpan: 70, endSpan: 190, steps: 16 });
 
-  if ((await page.locator('.reader').getAttribute('data-curl'))) {
-    throw new Error('A pinch should not start a page curl');
-  }
   if ((await page.locator('.reader').getAttribute('data-page')) !== before.page) {
     throw new Error('A pinch should not turn the page');
   }
@@ -258,7 +220,7 @@ async function testPinchZoom(browser) {
   }
 
   await page.waitForFunction((previous) => {
-    const canvas = document.querySelector('.turn-over .page-canvas.is-shown');
+    const canvas = document.querySelector('.page-canvas.is-shown');
     const sheet = document.querySelector('.sheet');
     if (!canvas || !sheet) return false;
     return canvas.width > previous && canvas.dataset.painted === '1' && sheet.getAttribute('data-hidden') !== 'true';
@@ -328,35 +290,6 @@ async function setTheme(page, theme) {
   await closeChrome(page);
 }
 
-async function holdCurl(page, { progress, from = 'top-right' }) {
-  const mode = await page.locator('.reader').getAttribute('data-mode');
-  if (mode === 'text') {
-    await page.locator('.turn-under .text-flow h2, .turn-under .text-flow p').first().waitFor({ timeout: 4000 });
-  }
-  const surface = await curlSurface(page);
-  const box = await surface.boundingBox();
-  if (!box) throw new Error('Curl surface missing');
-  const yRatio = from === 'top-right' ? 0.32 : 0.78;
-  const y = box.y + box.height * yRatio;
-  const startX = box.x + box.width - 6;
-  const endX = box.x + box.width * (1 - progress);
-  await page.mouse.move(startX, y);
-  await page.mouse.down();
-  const steps = 16;
-  for (let i = 1; i <= steps; i += 1) {
-    const t = i / steps;
-    await page.mouse.move(startX + (endX - startX) * t, y + 10 * t);
-  }
-  await page.locator('.reader[data-curl="next"]').waitFor({ timeout: 2000 });
-  const value = Number(await page.locator('.turn').getAttribute('data-curl-progress'));
-  if (!(value > 0.12)) throw new Error(`Curl did not follow the finger (progress=${value})`);
-}
-
-async function curlSurface(page) {
-  const mode = await page.locator('.reader').getAttribute('data-mode');
-  return mode === 'text' ? page.locator('.turn-over .text-pane') : page.locator('.tap');
-}
-
 async function pinchWithCdp(cdp, { x, y, startSpan, endSpan, steps }) {
   const points = (span) => [
     { id: 1, x: x - span / 2, y, radiusX: 6, radiusY: 6, force: 1 },
@@ -375,7 +308,7 @@ async function fontSizeOf(page) {
 }
 
 async function canvasPixelWidth(page) {
-  return page.locator('.turn-over .page-canvas.is-shown').evaluate((node) => node.width);
+  return page.locator('.page-canvas.is-shown').evaluate((node) => node.width);
 }
 
 async function openChrome(page) {
@@ -405,12 +338,11 @@ async function setChrome(page, state) {
 async function waitForPaintedPage(page, number) {
   await page.waitForFunction((expected) => {
     const root = document.querySelector('.reader');
-    const canvas = document.querySelector('.turn-over .page-canvas.is-shown');
+    const canvas = document.querySelector('.page-canvas.is-shown');
     const sheet = document.querySelector('.sheet');
     if (!root || !canvas || !sheet) return false;
     if (root.getAttribute('data-page') !== String(expected)) return false;
     if (root.getAttribute('data-mode') !== 'page') return false;
-    if (root.getAttribute('data-curl')) return false;
     if (canvas.dataset.painted !== String(expected)) return false;
     if (sheet.getAttribute('data-hidden') === 'true') return false;
     if (canvas.width < 20 || canvas.height < 20) return false;
@@ -432,7 +364,7 @@ async function waitForPaintedPage(page, number) {
 
 async function canvasSignature(page) {
   return page.evaluate(() => {
-    const canvas = document.querySelector('.turn-over .page-canvas.is-shown');
+    const canvas = document.querySelector('.page-canvas.is-shown');
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return '';
     const points = [];
@@ -444,5 +376,34 @@ async function canvasSignature(page) {
     }
     return points.join(',');
   });
+}
+
+
+async function swipeHorizontal(page, direction) {
+  const box = await swipeSurface(page);
+  const y = box.y + box.height * 0.5;
+  const from = direction === 'next' ? box.x + box.width * 0.85 : box.x + box.width * 0.15;
+  const to = direction === 'next' ? box.x + box.width * 0.15 : box.x + box.width * 0.85;
+  await page.mouse.move(from, y);
+  await page.mouse.down();
+  await page.mouse.move(to, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function dragVertical(page) {
+  const box = await swipeSurface(page);
+  const x = box.x + box.width * 0.5;
+  await page.mouse.move(x, box.y + box.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * 0.75, { steps: 10 });
+  await page.mouse.up();
+}
+
+async function swipeSurface(page) {
+  const mode = await page.locator('.reader').getAttribute('data-mode');
+  const target = mode === 'text' ? page.locator('.text-pane') : page.locator('.tap');
+  const box = await target.boundingBox();
+  if (!box) throw new Error('Swipe surface missing');
+  return box;
 }
 

@@ -1,13 +1,11 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { classifyGesture, type TapZone } from '../lib/gestures.ts';
-import type { CurlDirection } from '../lib/pageCurl.ts';
 
 type Point = { x: number; y: number };
 
 type Handlers = {
   pageOverflows: boolean;
   allowVerticalScroll?: boolean;
-  allowPageTurn?: boolean;
   getOffset: () => Point;
   onTap: (zone: TapZone) => void;
   onSwipe: (direction: 'prev' | 'next') => void;
@@ -15,9 +13,6 @@ type Handlers = {
   onPinchStart?: (focus: Point) => void;
   onPinch: (ratio: number, focus: Point) => void;
   onPinchEnd: (ratio: number, focus: Point) => void;
-  onTurnDrag?: (direction: CurlDirection, point: Point) => void;
-  onTurnEnd?: () => void;
-  onTurnCancel?: () => void;
   onDoubleTap?: () => void;
 };
 
@@ -37,8 +32,6 @@ export function useReaderGestures(
 
     let tracking = false;
     let pinching = false;
-    let turning = false;
-    let turnDirection: CurlDirection | null = null;
     let pinchStart = 0;
     let lastRatio = 1;
     let lastFocus: Point = { x: 0, y: 0 };
@@ -70,11 +63,6 @@ export function useReaderGestures(
     };
 
     const beginPinch = (first: Touch, second: Touch) => {
-      if (turning) {
-        handlersRef.current.onTurnCancel?.();
-        turning = false;
-        turnDirection = null;
-      }
       pinching = true;
       tracking = false;
       pinchStart = distance(first, second);
@@ -95,8 +83,6 @@ export function useReaderGestures(
       const touch = event.touches[0];
       if (!touch || pinching) return;
       tracking = true;
-      turning = false;
-      turnDirection = null;
       startX = touch.clientX;
       startY = touch.clientY;
       origin = handlersRef.current.getOffset();
@@ -121,21 +107,6 @@ export function useReaderGestures(
       const dy = touch.clientY - startY;
       const handlers = handlersRef.current;
       const horizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12;
-      const edgePull = Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15;
-
-      if (turning && handlers.onTurnDrag && turnDirection) {
-        event.preventDefault();
-        handlers.onTurnDrag(turnDirection, { x: touch.clientX, y: touch.clientY });
-        return;
-      }
-
-      if (handlers.allowPageTurn && handlers.onTurnDrag && (horizontal || edgePull)) {
-        event.preventDefault();
-        turning = true;
-        turnDirection = dx < 0 ? 'next' : 'prev';
-        handlers.onTurnDrag(turnDirection, { x: touch.clientX, y: touch.clientY });
-        return;
-      }
 
       if (handlers.allowVerticalScroll) {
         if (horizontal) event.preventDefault();
@@ -145,9 +116,10 @@ export function useReaderGestures(
       if (handlers.pageOverflows && Math.hypot(dx, dy) > 12) {
         event.preventDefault();
         handlers.onPan({ x: origin.x + dx, y: origin.y + dy });
-      } else {
-        event.preventDefault();
+        return;
       }
+
+      event.preventDefault();
     };
 
     const finishTouch = (event: TouchEvent, cancelled: boolean) => {
@@ -155,8 +127,6 @@ export function useReaderGestures(
         pinching = false;
         pinchStart = 0;
         tracking = false;
-        turning = false;
-        turnDirection = null;
         handlersRef.current.onPinchEnd(lastRatio, lastFocus);
         armSwallow();
         return;
@@ -164,14 +134,6 @@ export function useReaderGestures(
       if (!tracking || event.touches.length > 0) return;
       tracking = false;
       const touch = event.changedTouches[0];
-      if (turning) {
-        turning = false;
-        turnDirection = null;
-        if (cancelled) handlersRef.current.onTurnCancel?.();
-        else handlersRef.current.onTurnEnd?.();
-        armSwallow();
-        return;
-      }
       if (!touch || cancelled) return;
       const rect = element.getBoundingClientRect();
       const gesture = classifyGesture({
@@ -220,8 +182,6 @@ export function useReaderGestures(
       if (event.pointerType !== 'mouse' || event.button !== 0) return;
       mouseDown = true;
       mouseMoved = false;
-      turning = false;
-      turnDirection = null;
       startX = event.clientX;
       startY = event.clientY;
       origin = handlersRef.current.getOffset();
@@ -237,34 +197,24 @@ export function useReaderGestures(
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       if (Math.hypot(dx, dy) > 4) mouseMoved = true;
-      const handlers = handlersRef.current;
-      const horizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12;
-      if (turning && handlers.onTurnDrag && turnDirection) {
-        handlers.onTurnDrag(turnDirection, { x: event.clientX, y: event.clientY });
-        return;
-      }
-      if (handlers.allowPageTurn && handlers.onTurnDrag && mouseMoved && horizontal) {
-        turning = true;
-        turnDirection = dx < 0 ? 'next' : 'prev';
-        handlers.onTurnDrag(turnDirection, { x: event.clientX, y: event.clientY });
-        return;
-      }
-      if (handlers.pageOverflows && mouseMoved) {
-        handlers.onPan({ x: origin.x + dx, y: origin.y + dy });
+      if (handlersRef.current.pageOverflows && mouseMoved) {
+        handlersRef.current.onPan({ x: origin.x + dx, y: origin.y + dy });
       }
     };
 
     const onPointerUp = (event: PointerEvent) => {
       if (!mouseDown || event.pointerType !== 'mouse') return;
       mouseDown = false;
-      if (turning) {
-        turning = false;
-        turnDirection = null;
-        handlersRef.current.onTurnEnd?.();
-        armSwallow();
-        return;
-      }
-      if (mouseMoved) armSwallow();
+      if (!mouseMoved) return;
+      const gesture = classifyGesture({
+        dx: event.clientX - startX,
+        dy: event.clientY - startY,
+        xRatio: 0.5,
+        pointers: 1,
+        pageOverflows: handlersRef.current.pageOverflows,
+      });
+      if (gesture.type === 'swipe') handlersRef.current.onSwipe(gesture.direction);
+      armSwallow();
     };
 
     const onTouchEnd = (event: TouchEvent) => finishTouch(event, false);

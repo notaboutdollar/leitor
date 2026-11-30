@@ -17,8 +17,6 @@ type Options = {
   dpr: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   spareCanvasRef?: RefObject<HTMLCanvasElement | null>;
-  underCanvasRef?: RefObject<HTMLCanvasElement | null>;
-  underPage?: number | null;
 };
 
 export function usePageRenderer({
@@ -33,8 +31,6 @@ export function usePageRenderer({
   dpr,
   canvasRef,
   spareCanvasRef,
-  underCanvasRef,
-  underPage = null,
 }: Options): {
   fit: FittedPage | null;
   layoutFit: FittedPage | null;
@@ -226,41 +222,6 @@ export function usePageRenderer({
     void run();
     return () => abort.abort();
   }, [pdf, page, pageCount, viewWidth, viewHeight, zoom, padding, dpr, nonce]);
-
-  useEffect(() => {
-    const dest = underCanvasRef?.current;
-    if (!dest || !underPage || underPage < 1 || underPage > pageCount) return;
-    const known = sizes[underPage] ?? sizesRef.current.get(underPage);
-    const width = layoutFit?.cssWidth ?? fit?.cssWidth;
-    const height = layoutFit?.cssHeight ?? fit?.cssHeight;
-    if (!known || !width || !height) return;
-    const neighborFit = fitPage({
-      pageWidth: known.width,
-      pageHeight: known.height,
-      viewWidth,
-      viewHeight,
-      zoom: layoutZoom,
-      padding,
-    });
-    const key = cacheKey(underPage, neighborFit.cssWidth, neighborFit.cssHeight, dpr);
-    const hit = cacheRef.current.get(key);
-    if (hit) {
-      paintCanvas(dest, hit);
-      dest.dataset.painted = String(underPage);
-      return;
-    }
-    if (!pdf) return;
-    const abort = new AbortController();
-    const target = underPage;
-    void (async () => {
-      const bitmap = await renderPageBitmap(pdf, target, neighborFit.cssWidth, neighborFit.cssHeight, dpr, abort.signal);
-      if (!bitmap || abort.signal.aborted || underCanvasRef.current !== dest) return;
-      remember(cacheRef.current, key, bitmap, new Set([key]));
-      paintCanvas(dest, bitmap);
-      dest.dataset.painted = String(target);
-    })();
-    return () => abort.abort();
-  }, [pdf, underPage, underCanvasRef, pageCount, sizes, layoutFit, fit, viewWidth, viewHeight, layoutZoom, padding, dpr]);
 
   const retry = () => {
     setStatus('loading');

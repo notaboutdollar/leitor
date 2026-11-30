@@ -1223,11 +1223,6 @@ button:disabled {
 /* Paper: the theme's paper tone multiplied over the page, with a hint of
    light falling off toward the edges. */
 .sheet::after {
-  content: none;
-}
-
-.turn-over::after,
-.turn-under::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -1244,11 +1239,6 @@ button:disabled {
   mix-blend-mode: multiply;
 }
 
-.turn-text .turn-over::after,
-.turn-text .turn-under::after {
-  content: none;
-}
-
 .sheet[data-hidden='true'] {
   opacity: 0;
 }
@@ -1260,152 +1250,14 @@ button:disabled {
   filter: var(--page-filter);
 }
 
-.turn-over .page-canvas {
+.sheet .page-canvas {
   position: absolute;
   inset: 0;
   visibility: hidden;
 }
 
-.turn-over .page-canvas.is-shown {
+.sheet .page-canvas.is-shown {
   visibility: visible;
-}
-
-.turn-under .page-canvas {
-  position: absolute;
-  inset: 0;
-}
-
-/* ---------- Page curl ---------- */
-
-.turn {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  isolation: isolate;
-}
-
-.turn-text {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: var(--stage);
-  overflow: hidden;
-}
-
-.turn-under,
-.turn-over,
-.turn-flap,
-.turn-under-shadow {
-  position: absolute;
-  inset: 0;
-}
-
-.turn-under {
-  z-index: 0;
-  pointer-events: none;
-  background: var(--sheet);
-}
-
-.turn-text .turn-under {
-  background: var(--stage);
-}
-
-.turn-over {
-  z-index: 2;
-  clip-path: var(--curl-page-clip, none);
-}
-
-.turn[data-curl] .turn-over,
-.turn[data-curl] .turn-flap {
-  will-change: clip-path;
-}
-
-.turn-under-shadow {
-  z-index: 1;
-  pointer-events: none;
-  opacity: 0;
-  background: linear-gradient(
-    calc(var(--curl-fold-angle, 0deg) + 90deg),
-    rgba(0, 0, 0, 0.45),
-    rgba(0, 0, 0, 0.16) 42%,
-    transparent 78%
-  );
-  clip-path: var(--curl-flap-clip, none);
-}
-
-.turn[data-curl] .turn-under-shadow {
-  opacity: 1;
-}
-
-.turn-fold-shadow {
-  position: absolute;
-  z-index: 3;
-  pointer-events: none;
-  opacity: 0;
-  left: var(--curl-fold-x, 50%);
-  top: var(--curl-fold-y, 50%);
-  width: var(--curl-shadow-width, 28px);
-  height: 170%;
-  transform: translate(-50%, -50%) rotate(var(--curl-fold-angle, 0deg));
-  background: linear-gradient(
-    to right,
-    transparent,
-    rgba(0, 0, 0, 0.28) 38%,
-    rgba(0, 0, 0, 0.08) 68%,
-    transparent
-  );
-}
-
-.turn[data-curl] .turn-fold-shadow {
-  opacity: 1;
-}
-
-.turn-flap {
-  z-index: 4;
-  pointer-events: none;
-  opacity: 0;
-  clip-path: var(--curl-flap-clip, none);
-}
-
-.turn[data-curl] .turn-flap {
-  opacity: 1;
-}
-
-.turn-verso {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(
-      calc(var(--curl-fold-angle, 0deg) + 90deg),
-      rgba(0, 0, 0, 0.25) 0%,
-      rgba(255, 255, 255, 0.42) 14%,
-      color-mix(in srgb, var(--sheet) 86%, #fff) 40%,
-      var(--sheet) 100%
-    );
-}
-
-.turn-text .turn-verso {
-  background:
-    linear-gradient(
-      calc(var(--curl-fold-angle, 0deg) + 90deg),
-      rgba(0, 0, 0, 0.22) 0%,
-      rgba(255, 255, 255, 0.32) 14%,
-      color-mix(in srgb, var(--stage) 88%, #fff) 40%,
-      var(--stage) 100%
-    );
-}
-
-.turn.is-fade .turn-over {
-  animation: curl-fade-out 180ms ease both;
-}
-
-@keyframes curl-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
 }
 
 .page-wait {
@@ -2224,22 +2076,6 @@ button:disabled {
   -webkit-overflow-scrolling: touch;
   background: var(--stage);
   color: var(--ink);
-}
-
-.turn-over > .text-pane,
-.turn-under > .text-pane {
-  position: absolute;
-  inset: 0;
-}
-
-.turn-under > .text-pane {
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.reader[data-curl] .text-pane {
-  overflow: hidden;
-  touch-action: none;
 }
 
 .text-flow {

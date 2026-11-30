@@ -23,9 +23,8 @@ import {
   type ThemeName,
 } from '../lib/reading.ts';
 import { zoomAround } from '../lib/zoomFocus.ts';
-import type { CurlDirection } from '../lib/pageCurl.ts';
-import { paintCanvas, usePageRenderer } from '../reader/usePageRenderer.ts';
-import { usePageCurl } from '../reader/usePageCurl.ts';
+import { usePageRenderer } from '../reader/usePageRenderer.ts';
+import { usePageTurn } from '../reader/usePageTurn.ts';
 import { probeBookText, usePageText } from '../reader/usePageText.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
@@ -53,7 +52,6 @@ export default function Reader({
   const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const spareCanvasRef = useRef<HTMLCanvasElement>(null);
-  const underCanvasRef = useRef<HTMLCanvasElement>(null);
   const tapRef = useRef<HTMLDivElement>(null);
   const textPaneRef = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
@@ -235,44 +233,7 @@ export default function Reader({
   }, [ready, zoom, bookId, library, onBook, enqueue]);
 
   const pageCount = book?.pageCount ?? initial?.pageCount ?? 1;
-  const peekPage = page > 1 && page === pageCount ? page - 1 : Math.min(pageCount, page + 1);
-  const layoutFitRef = useRef<{ cssWidth: number; cssHeight: number } | null>(null);
   const padding = view.width >= 900 ? 56 : 14;
-
-  const getCurlSize = useCallback(() => {
-    if (modeRef.current === 'page' && layoutFitRef.current) {
-      return { width: layoutFitRef.current.cssWidth, height: layoutFitRef.current.cssHeight };
-    }
-    const rect = shellRef.current?.getBoundingClientRect();
-    return {
-      width: rect?.width || viewRef.current.width,
-      height: rect?.height || viewRef.current.height,
-    };
-  }, []);
-
-  const commitTurn = useCallback(
-    (direction: CurlDirection) => {
-      const next = clampPage(pageRef.current + (direction === 'next' ? 1 : -1), pageCount);
-      const under = underCanvasRef.current;
-      const shown = sheetRef.current?.querySelector('canvas.page-canvas.is-shown');
-      if (under && shown instanceof HTMLCanvasElement && under.width > 0 && under.dataset.painted === String(next)) {
-        paintCanvas(shown, under);
-        shown.dataset.painted = String(next);
-      }
-      setPage(next);
-    },
-    [pageCount],
-  );
-
-  const curl = usePageCurl({
-    page,
-    pageCount,
-    enabled: ready && !error,
-    getSize: getCurlSize,
-    onCommit: commitTurn,
-  });
-
-  const underPage = curl.active === 'prev' ? page - 1 : peekPage;
   const { layoutFit, pageSize, status, retry } = usePageRenderer({
     pdf: ready && mode === 'page' ? doc : null,
     page,
@@ -285,8 +246,6 @@ export default function Reader({
     dpr,
     canvasRef,
     spareCanvasRef,
-    underCanvasRef,
-    underPage: ready && mode === 'page' ? underPage : null,
   });
 
   const focusCenter = useCallback(() => {
@@ -331,10 +290,6 @@ export default function Reader({
     setGestureScale(1);
   }, [status, targetZoom, zoom, layoutFit, pageSize, view.width, view.height, padding]);
 
-  useLayoutEffect(() => {
-    layoutFitRef.current = layoutFit;
-  }, [layoutFit]);
-
   const overflows = layoutFit
     ? pageOverflows(
         layoutFit.cssWidth * gestureScale,
@@ -345,11 +300,8 @@ export default function Reader({
     : false;
 
   const text = usePageText(ready ? doc : null, page, mode === 'text');
-  const peekText = usePageText(
-    ready && mode === 'text' && underPage !== page && underPage >= 1 ? doc : null,
-    underPage,
-    mode === 'text' && underPage !== page,
-  );
+  usePageTurn(sheetRef, page, mode === 'page' && status === 'ready');
+  usePageTurn(textPaneRef, page, mode === 'text' && text.status === 'ready');
 
   useEffect(() => {
     if (mode !== 'text') return;
@@ -364,21 +316,17 @@ export default function Reader({
 
   const turn = useCallback(
     (delta: number) => {
-      if (curl.isBusy()) return;
-      if (delta === 1) curl.play('next');
-      else if (delta === -1) curl.play('prev');
-      else setPage((current) => clampPage(current + delta, pageCount));
+      setPage((current) => clampPage(current + delta, pageCount));
     },
-    [curl, pageCount],
+    [pageCount],
   );
 
   const toggleChrome = useCallback(() => {
-    if (curl.isBusy()) return;
     setChrome((open) => {
       if (open) setMarksOpen(false);
       return !open;
     });
-  }, [curl]);
+  }, []);
 
   const changeMode = useCallback((next: ViewMode) => {
     setMode(next);
@@ -435,14 +383,11 @@ export default function Reader({
     }
   };
 
-  const allowPageTurn = mode === 'text' || (mode === 'page' && zoom <= 1 && gestureScale <= 1.001);
-
   useReaderGestures(
     mode === 'text' ? textPaneRef : tapRef,
     {
       pageOverflows: mode === 'page' && overflows,
       allowVerticalScroll: mode === 'text',
-      allowPageTurn,
       getOffset: () => offsetRef.current,
       onTap: (zone) => {
         if (zone === 'prev') turn(-1);
@@ -480,11 +425,6 @@ export default function Reader({
         if (mode !== 'page' || !layoutFit) return;
         applyPinch(layoutFit, ratio, focus, view, true);
       },
-      onTurnDrag: (direction, point) => {
-        curl.dragTo(point.x, point.y, direction);
-      },
-      onTurnEnd: () => curl.release(),
-      onTurnCancel: () => curl.reset(),
       onDoubleTap: () => {
         if (mode !== 'page') return;
         if (zoomRef.current <= 1 && targetZoom <= 1) return;
@@ -591,7 +531,6 @@ export default function Reader({
       data-spacing={spacing}
       data-fullscreen={fullscreen ? 'on' : 'off'}
       data-zoom={zoom}
-      data-curl={curl.active ?? undefined}
       style={{ '--text-size': `${fontSize}px` } as CSSProperties}
     >
       <p className="sr-only" aria-live="polite">
@@ -635,20 +574,8 @@ export default function Reader({
                   : undefined
               }
             >
-              <div ref={curl.rootRef} className="turn">
-                <div className="turn-under">
-                  <canvas ref={underCanvasRef} className="page-canvas" aria-hidden="true" />
-                </div>
-                <div className="turn-under-shadow" />
-                <div className="turn-over">
-                  <canvas ref={canvasRef} className="page-canvas is-shown" aria-hidden="true" />
-                  <canvas ref={spareCanvasRef} className="page-canvas" aria-hidden="true" />
-                </div>
-                <div className="turn-fold-shadow" />
-                <div className="turn-flap">
-                  <div className="turn-verso" />
-                </div>
-              </div>
+              <canvas ref={canvasRef} className="page-canvas is-shown" aria-hidden="true" />
+              <canvas ref={spareCanvasRef} className="page-canvas" aria-hidden="true" />
             </div>
             {waitingPage === page && status !== 'ready' && status !== 'error' && (
               <p className="page-wait">Carregando página…</p>
@@ -666,34 +593,15 @@ export default function Reader({
         </>
       )}
       {open && mode === 'text' && (
-        <div ref={curl.rootRef} className="turn turn-text">
-          <div className="turn-under">
-            <div className="text-pane is-under" data-spacing={spacing}>
-              <TextFlow
-                page={underPage}
-                status={peekText.status}
-                hasText={peekText.hasText}
-                blocks={peekText.blocks}
-              />
-            </div>
-          </div>
-          <div className="turn-under-shadow" />
-          <div className="turn-over">
-            <div ref={textPaneRef} className="text-pane" data-spacing={spacing}>
-              <TextFlow
-                page={page}
-                status={text.status}
-                hasText={text.hasText}
-                blocks={text.blocks}
-                onRetry={text.retry}
-                onPageFallback={() => changeMode('page')}
-              />
-            </div>
-          </div>
-          <div className="turn-fold-shadow" />
-          <div className="turn-flap">
-            <div className="turn-verso" />
-          </div>
+        <div ref={textPaneRef} className="text-pane" data-spacing={spacing}>
+          <TextFlow
+            page={page}
+            status={text.status}
+            hasText={text.hasText}
+            blocks={text.blocks}
+            onRetry={text.retry}
+            onPageFallback={() => changeMode('page')}
+          />
         </div>
       )}
       {open && (
