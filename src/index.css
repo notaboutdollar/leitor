@@ -1099,6 +1099,15 @@ button:disabled {
   animation: rise-in 260ms var(--ease);
 }
 
+.reader .toast {
+  z-index: 9;
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
+}
+
+.reader.is-chrome .toast {
+  bottom: calc(var(--chrome-bottom) + 16px);
+}
+
 .backdrop {
   position: fixed;
   inset: 0;
@@ -1169,6 +1178,11 @@ button:disabled {
    ========================================================================== */
 
 .reader {
+  --chrome-top: 0px;
+  --chrome-bottom: 0px;
+  --text-pad-top: calc(env(safe-area-inset-top) + 28px);
+  --text-pad-bottom: calc(env(safe-area-inset-bottom) + 40px);
+  --text-pad-x: max(22px, env(safe-area-inset-left), env(safe-area-inset-right));
   position: relative;
   flex: 1;
   min-height: 0;
@@ -1179,6 +1193,16 @@ button:disabled {
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: none;
+}
+
+.reader.is-chrome {
+  --text-pad-top: 16px;
+  --text-pad-bottom: 20px;
+}
+
+.reader.is-chrome .text-pane {
+  top: var(--chrome-top, 0px);
+  bottom: var(--chrome-bottom, 0px);
 }
 
 /* A faint vignette, like a page lying on a desk under a lamp. */
@@ -1202,6 +1226,11 @@ button:disabled {
   z-index: 1;
   display: grid;
   place-items: center;
+}
+
+.reader.is-chrome .stage {
+  top: var(--chrome-top, 0px);
+  bottom: var(--chrome-bottom, 0px);
 }
 
 .tap {
@@ -1693,13 +1722,20 @@ button:disabled {
   scrollbar-color: var(--line-strong) transparent;
 }
 
+.mark-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
 .mark-item {
   display: flex;
-  align-items: center;
+  flex: 1;
+  align-items: flex-start;
   gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 0 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 10px 12px;
   border-radius: 12px;
   text-align: left;
   font-size: 0.9375rem;
@@ -1713,18 +1749,48 @@ button:disabled {
 .mark-icon.icon {
   width: 18px;
   height: 18px;
+  margin-top: 2px;
+  flex: 0 0 auto;
   color: var(--accent);
 }
 
-.mark-page {
-  font-weight: 500;
+.mark-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
 }
 
+.mark-page {
+  font-weight: 600;
+}
+
+.mark-snippet {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mark-meta,
 .mark-pct {
-  margin-left: auto;
   font-size: 0.8125rem;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
+}
+
+.mark-remove {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--ink-2);
+}
+
+.bookmark-label {
+  display: none;
 }
 
 /* ==========================================================================
@@ -1804,6 +1870,19 @@ button:disabled {
 }
 
 @media (min-width: 560px) {
+  .bookmark {
+    width: auto;
+    min-width: 44px;
+    gap: 6px;
+    padding: 0 12px 0 10px;
+  }
+
+  .bookmark-label {
+    display: inline;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
   .topbar {
     --side: 148px;
   }
@@ -1822,6 +1901,15 @@ button:disabled {
 }
 
 @media (min-width: 720px) {
+  .reader {
+    --text-pad-x: max(48px, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+
+  .reader.is-chrome {
+    --text-pad-top: 20px;
+    --text-pad-bottom: 24px;
+  }
+
   :root {
     --gutter: 40px;
   }
@@ -1958,6 +2046,10 @@ button:disabled {
 }
 
 @media (min-width: 1100px) {
+  .reader {
+    --text-pad-x: max(72px, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+
   .shelf-grid {
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 48px 34px;
@@ -2076,14 +2168,15 @@ button:disabled {
   -webkit-overflow-scrolling: touch;
   background: var(--stage);
   color: var(--ink);
+  scroll-padding-top: var(--text-pad-top);
+  scroll-padding-bottom: var(--text-pad-bottom);
 }
 
 .text-flow {
   box-sizing: border-box;
-  width: min(40rem, 100%);
+  width: min(72ch, 100%);
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 28px) max(22px, env(safe-area-inset-right))
-    calc(env(safe-area-inset-bottom) + 40px) max(22px, env(safe-area-inset-left));
+  padding: var(--text-pad-top) var(--text-pad-x) var(--text-pad-bottom);
   font-family: var(--serif);
   font-optical-sizing: auto;
   font-size: var(--text-size, 20px);
@@ -2106,7 +2199,7 @@ button:disabled {
 .text-flow h2,
 .text-flow p {
   margin: 0;
-  max-width: 38rem;
+  max-width: none;
   text-wrap: pretty;
   overflow-wrap: break-word;
 }

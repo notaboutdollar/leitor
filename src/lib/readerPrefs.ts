@@ -13,7 +13,12 @@ export type ReaderPrefs = {
   viewMode: ViewMode | null;
   fontSize: number;
   spacing: LineSpacing;
+  fontSizeSet: boolean;
 };
+
+export function defaultFontSize(viewportWidth: number): number {
+  return viewportWidth >= 900 ? 22 : DEFAULT_FONT_SIZE;
+}
 
 const SPACING_LABELS: Record<LineSpacing, string> = {
   tight: 'Compacto',
@@ -74,6 +79,7 @@ export function readReaderPrefs(storage: HintStorage | null = browserStorage()):
     viewMode: null,
     fontSize: DEFAULT_FONT_SIZE,
     spacing: DEFAULT_SPACING,
+    fontSizeSet: false,
   };
   try {
     const raw = storage?.getItem(READER_PREFS_KEY);
@@ -81,10 +87,12 @@ export function readReaderPrefs(storage: HintStorage | null = browserStorage()):
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return fallback;
     const record = parsed as Record<string, unknown>;
+    const fontSizeSet = record.fontSize != null && record.fontSize !== '';
     return {
       viewMode: isViewMode(record.viewMode) ? record.viewMode : null,
-      fontSize: clampFontSize(Number(record.fontSize)),
+      fontSize: fontSizeSet ? clampFontSize(Number(record.fontSize)) : DEFAULT_FONT_SIZE,
       spacing: isLineSpacing(record.spacing) ? record.spacing : DEFAULT_SPACING,
+      fontSizeSet,
     };
   } catch {
     return fallback;
@@ -95,8 +103,10 @@ export function writeReaderPrefs(
   patch: Partial<ReaderPrefs>,
   storage: HintStorage | null = browserStorage(),
 ): ReaderPrefs {
-  const next: ReaderPrefs = { ...readReaderPrefs(storage), ...patch };
+  const previous = readReaderPrefs(storage);
+  const next: ReaderPrefs = { ...previous, ...patch };
   next.fontSize = clampFontSize(next.fontSize);
+  if (patch.fontSize != null) next.fontSizeSet = true;
   if (next.spacing && !isLineSpacing(next.spacing)) next.spacing = DEFAULT_SPACING;
   if (next.viewMode != null && !isViewMode(next.viewMode)) next.viewMode = null;
   try {

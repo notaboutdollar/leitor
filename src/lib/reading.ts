@@ -26,24 +26,97 @@ export function progressPercent(lastPage: number, pageCount: number, opened: boo
   return Math.round((clampPage(lastPage, pageCount) / pageCount) * 100);
 }
 
-export function sanitizeBookmarks(bookmarks: readonly number[], pageCount: number): number[] {
-  const pages = bookmarks
-    .filter((page) => Number.isFinite(page))
-    .map((page) => clampPage(page, pageCount));
-  return [...new Set(pages)].sort((a, b) => a - b);
+export type Bookmark = {
+  page: number;
+  snippet: string;
+  createdAt: number;
+};
+
+export type BookmarkInput = Bookmark | number;
+
+export function bookmarkSnippet(text: string, max = 140): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  if (normalized.length <= max) return normalized;
+  const cut = normalized.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  const head = (space >= 48 ? cut.slice(0, space) : cut).trim();
+  return `${head}…`;
+}
+
+export function bookmarkDateLabel(createdAt: number, now = Date.now()): string {
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return '';
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return '';
+  const startToday = new Date(now);
+  startToday.setHours(0, 0, 0, 0);
+  const startYesterday = new Date(startToday);
+  startYesterday.setDate(startYesterday.getDate() - 1);
+  if (date >= startToday) return 'Hoje';
+  if (date >= startYesterday) return 'Ontem';
+  return date.toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' });
+}
+
+export function isPageBookmarked(bookmarks: readonly Bookmark[], page: number): boolean {
+  return bookmarks.some((item) => item.page === page);
+}
+
+export function sanitizeBookmarks(
+  bookmarks: readonly unknown[],
+  pageCount: number,
+  now = 0,
+): Bookmark[] {
+  const byPage = new Map<number, Bookmark>();
+  for (const raw of bookmarks) {
+    const item = normalizeBookmark(raw, pageCount, now);
+    if (!item) continue;
+    const existing = byPage.get(item.page);
+    if (!existing) {
+      byPage.set(item.page, item);
+      continue;
+    }
+    byPage.set(item.page, {
+      page: item.page,
+      snippet: existing.snippet || item.snippet,
+      createdAt:
+        existing.createdAt > 0 && item.createdAt > 0
+          ? Math.min(existing.createdAt, item.createdAt)
+          : existing.createdAt || item.createdAt,
+    });
+  }
+  return [...byPage.values()].sort((a, b) => a.page - b.page);
 }
 
 export function toggleBookmark(
-  bookmarks: readonly number[],
+  bookmarks: readonly unknown[],
   page: number,
   pageCount: number,
-): number[] {
+  extra: { snippet?: string; createdAt?: number } = {},
+): Bookmark[] {
   const target = clampPage(page, pageCount);
+  const createdAt = Number.isFinite(extra.createdAt) ? (extra.createdAt as number) : 0;
   const current = sanitizeBookmarks(bookmarks, pageCount);
-  const next = current.includes(target)
-    ? current.filter((item) => item !== target)
-    : [...current, target];
-  return sanitizeBookmarks(next, pageCount);
+  if (current.some((item) => item.page === target)) {
+    return current.filter((item) => item.page !== target);
+  }
+  return sanitizeBookmarks([...current, { page: target, snippet: extra.snippet ?? '', createdAt }], pageCount);
+}
+
+function normalizeBookmark(value: unknown, pageCount: number, now: number): Bookmark | null {
+  if (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) {
+    const page = Number(value);
+    if (!Number.isFinite(page)) return null;
+    return { page: clampPage(page, pageCount), snippet: '', createdAt: now };
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!Number.isFinite(Number(record.page))) return null;
+  const snippet = typeof record.snippet === 'string' ? record.snippet.replace(/\s+/g, ' ').trim() : '';
+  return {
+    page: clampPage(Number(record.page), pageCount),
+    snippet: snippet.slice(0, 200),
+    createdAt: Number.isFinite(Number(record.createdAt)) ? Number(record.createdAt) : now,
+  };
 }
 
 export function clampZoom(zoom: number): number {

@@ -5,8 +5,9 @@ import { chromium } from 'playwright-core';
 
 const baseUrl = process.env.LEITOR_URL ?? 'http://127.0.0.1:43123';
 const pdfPath = fileURLToPath(new URL('../fixtures/notas-de-campo.pdf', import.meta.url));
+const introPath = fileURLToPath(new URL('../fixtures/introduction.pdf', import.meta.url));
 const outDir = process.env.LEITOR_ARTIFACTS ?? '/opt/cursor/artifacts';
-const shotsDir = process.env.LEITOR_SHOTS_DIR ?? '/workspace/leitor-shots-v4';
+const shotsDir = process.env.LEITOR_SHOTS_DIR ?? '/workspace/leitor-shots-v5';
 mkdirSync(outDir, { recursive: true });
 mkdirSync(shotsDir, { recursive: true });
 
@@ -42,6 +43,9 @@ try {
   await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor();
   await page.getByRole('heading', { name: 'O começo' }).waitFor();
   await page.getByText('A leitura começa aqui.').waitFor();
+  if (await page.locator('.reader .toast').count()) {
+    throw new Error('Resume toast should not appear on the first open');
+  }
   const defaultSize = await fontSizeOf(page);
   await openChrome(page);
   await page.getByRole('button', { name: 'Aumentar texto' }).click();
@@ -70,13 +74,14 @@ try {
   await waitForPaintedPage(page, 3);
   const second = await canvasSignature(page);
   if (first === second) throw new Error('Page turn did not change the rendered page');
-  await page.keyboard.press('Escape');
+  await goToLibrary(page);
   await page.getByRole('button', { name: /50% lido/ }).waitFor();
   await page.screenshot({ path: `${outDir}/library_mobile.png` });
 
   await page.getByRole('button', { name: /Guia de leitura,/ }).click();
   await page.locator('.reader[data-mode="page"]').waitFor();
   await waitForPaintedPage(page, 3);
+  await page.getByRole('status').getByText('Você parou na página 3').waitFor();
   await openChrome(page);
   await page.getByRole('button', { name: 'Claro' }).click();
   await page.locator('.reader[data-theme="light"]').waitFor();
@@ -100,17 +105,27 @@ try {
   const afterZoom = await canvasPixelWidth(page);
   if (afterZoom <= beforeZoom) throw new Error('Zoom did not re-render a larger bitmap');
 
-  await page.getByRole('button', { name: 'Marcar esta página' }).click();
-  await page.getByRole('button', { name: 'Remover marcador' }).waitFor();
-  await page.getByRole('button', { name: 'Marcadores' }).click();
+  const markButton = page.getByRole('button', { name: 'Marcar página' });
+  await markButton.click();
+  await page.waitForFunction(() => document.querySelector('.bookmark')?.getAttribute('aria-pressed') === 'true');
+  await openMarks(page);
+  await page.getByRole('button', { name: /^Página 3\b/ }).waitFor();
+  await page.locator('.reader .toast').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
+  await page.screenshot({ path: `${shotsDir}/bookmarks-mobile.png` });
   await page.keyboard.press('Home');
   await waitForPaintedPage(page, 1);
-  await page.getByRole('button', { name: 'Página 3' }).click();
+  await openMarks(page);
+  await page.getByRole('button', { name: /^Página 3\b/ }).click();
   await waitForPaintedPage(page, 3);
+  await openMarks(page);
+  await page.getByRole('button', { name: 'Remover marcador da página 3' }).click();
+  await page.getByText('Nenhum marcador ainda').waitFor();
+  if (await page.locator('.bookmark').getAttribute('aria-pressed') === 'true') {
+    throw new Error('Bookmark toggle should be clear after removing the current page');
+  }
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.keyboard.press('Escape');
-  await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+  await goToLibrary(page);
   await page.getByRole('button', { name: /50% lido/ }).waitFor();
   await page.screenshot({ path: `${outDir}/library_desktop.png` });
 
@@ -119,6 +134,7 @@ try {
 
   await testTextSwipe(browser);
   await testPinchZoom(browser);
+  await testLayoutAndBookmarks(browser);
 
   console.log('e2e ok');
 } finally {
@@ -255,6 +271,155 @@ async function testPinchZoom(browser) {
   await context.close();
 }
 
+
+async function testLayoutAndBookmarks(browser) {
+  const sizes = [
+    { name: 'desktop-1024', width: 1024, height: 762 },
+    { name: 'desktop-1280', width: 1280, height: 800 },
+    { name: 'desktop-1920', width: 1920, height: 1080 },
+    { name: 'mobile-390', width: 390, height: 844 },
+  ];
+
+  for (const size of sizes) {
+    const context = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: 1,
+      hasTouch: size.width < 800,
+      isMobile: size.width < 800,
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(baseUrl);
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+    await page.locator('input[type="file"]').setInputFiles(introPath);
+    const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
+    await openBook.waitFor();
+    await openBook.click();
+    await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor();
+    const heading = page.locator('.text-flow').getByText('Introduction', { exact: true });
+    await heading.waitFor();
+    await openChrome(page);
+    await page.waitForFunction(() => Number(document.querySelector('.reader')?.getAttribute('data-chrome-top')) > 20);
+    await assertTextClearsChrome(page, 'Introduction');
+    await page.locator('.text-pane').evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await page.screenshot({ path: join(shotsDir, `text-chrome-${size.name}.png`) });
+    if (size.name === 'desktop-1024') {
+      await page.locator('.text-pane').evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      await page.screenshot({ path: join(shotsDir, 'text-chrome-desktop-1024-bottom.png') });
+      await page.locator('.text-pane').evaluate((node) => {
+        node.scrollTop = 0;
+      });
+    }
+
+    await page.getByRole('button', { name: 'Página', exact: true }).click();
+    await page.locator('.reader[data-mode="page"][data-chrome="open"]').waitFor();
+    await waitForPaintedPage(page, 1);
+    await assertPageFitsChrome(page);
+    await page.screenshot({ path: join(shotsDir, `page-chrome-${size.name}.png`) });
+
+    if (errors.length > 0) throw new Error(`Layout ${size.name} errors:\n${errors.join('\n')}`);
+    await context.close();
+  }
+
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(baseUrl);
+  await page.evaluate(() => document.fonts.ready);
+  await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+  await page.locator('input[type="file"]').setInputFiles(introPath);
+  const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
+  await openBook.waitFor();
+  await openBook.click();
+  await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor();
+  await openChrome(page);
+  await page.getByRole('button', { name: 'Marcar página' }).click();
+  await page.waitForFunction(() => document.querySelector('.bookmark')?.getAttribute('aria-pressed') === 'true');
+  await openMarks(page);
+  await page.getByRole('button', { name: /^Página 1\b/ }).waitFor();
+  await page.locator('.mark-snippet').filter({ hasText: 'This book is about a shift' }).waitFor();
+  await page.screenshot({ path: join(shotsDir, 'bookmarks-desktop.png') });
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.reader[data-page="2"]').waitFor();
+  await openChrome(page);
+  await page.getByRole('button', { name: 'Marcar página' }).click();
+  await page.waitForFunction(() => document.querySelector('.bookmark')?.getAttribute('aria-pressed') === 'true');
+  await openMarks(page);
+  await page.getByRole('button', { name: /^Página 2\b/ }).waitFor();
+  await page.getByRole('button', { name: /^Página 1\b/ }).click();
+  await page.locator('.reader[data-page="1"]').waitFor();
+  await openMarks(page);
+  await page.getByRole('button', { name: 'Remover marcador da página 2' }).click();
+  await page.getByRole('button', { name: 'Remover marcador da página 2' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: /^Página 1\b/ }).waitFor();
+  if (await page.getByRole('button', { name: /^Página 2\b/ }).count()) {
+    throw new Error('Removed bookmark should leave the list');
+  }
+  await page.getByRole('button', { name: 'Remover marcador da página 1' }).click();
+  await page.getByText('Nenhum marcador ainda').waitFor();
+  await context.close();
+}
+
+async function assertTextClearsChrome(page, title) {
+  const report = await page.evaluate((expected) => {
+    const pane = document.querySelector('.text-pane');
+    const topbar = document.querySelector('.topbar');
+    const bottombar = document.querySelector('.bottombar');
+    const nodes = [...document.querySelectorAll('.text-flow h2, .text-flow p')];
+    const heading = nodes.find((node) => (node.textContent ?? '').trim() === expected) ?? nodes[0];
+    const last = nodes.at(-1);
+    if (!pane || !topbar || !bottombar || !heading || !last) {
+      return { ok: false, reason: 'missing nodes' };
+    }
+    pane.scrollTop = 0;
+    const topGap = heading.getBoundingClientRect().top - topbar.getBoundingClientRect().bottom;
+    const headingHeight = heading.getBoundingClientRect().height;
+    const start = pane.scrollTop;
+    pane.scrollTop = pane.scrollHeight;
+    const lastBox = last.getBoundingClientRect();
+    const bottomGap = bottombar.getBoundingClientRect().top - lastBox.bottom;
+    const scrolled = pane.scrollHeight > pane.clientHeight + 8;
+    pane.scrollTop = start;
+    return {
+      ok: topGap >= 2 && headingHeight > 10 && (!scrolled || bottomGap >= 2) && bottomGap >= 2,
+      topGap,
+      bottomGap,
+      headingHeight,
+      scrolled,
+      heading: (heading.textContent ?? '').trim(),
+    };
+  }, title);
+  if (!report.ok) {
+    throw new Error(`Text was covered by chrome: ${JSON.stringify(report)}`);
+  }
+}
+
+async function assertPageFitsChrome(page) {
+  const report = await page.evaluate(() => {
+    const sheet = document.querySelector('.sheet');
+    const topbar = document.querySelector('.topbar');
+    const bottombar = document.querySelector('.bottombar');
+    if (!sheet || !topbar || !bottombar) return { ok: false, reason: 'missing nodes' };
+    const pageBox = sheet.getBoundingClientRect();
+    const topGap = pageBox.top - topbar.getBoundingClientRect().bottom;
+    const bottomGap = bottombar.getBoundingClientRect().top - pageBox.bottom;
+    return { ok: topGap >= -1 && bottomGap >= -1, topGap, bottomGap, height: pageBox.height };
+  });
+  if (!report.ok) {
+    throw new Error(`Page mode was cut by chrome: ${JSON.stringify(report)}`);
+  }
+}
+
 async function openFixture(page, { mode = 'text', pageNumber = 1 } = {}) {
   await page.goto(baseUrl);
   await page.evaluate(() => document.fonts.ready);
@@ -309,6 +474,32 @@ async function fontSizeOf(page) {
 
 async function canvasPixelWidth(page) {
   return page.locator('.page-canvas.is-shown').evaluate((node) => node.width);
+}
+
+
+
+async function goToLibrary(page) {
+  const heading = page.getByRole('heading', { name: 'Leitor' });
+  if (await heading.isVisible()) return;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await page.keyboard.press('Escape');
+    try {
+      await heading.waitFor({ timeout: 700 });
+      return;
+    } catch {
+      /* marks or chrome may still be open */
+    }
+  }
+  await heading.waitFor();
+}
+
+async function openMarks(page) {
+  await openChrome(page);
+  const button = page.getByRole('button', { name: 'Marcadores', exact: true });
+  if ((await button.getAttribute('aria-expanded')) !== 'true') {
+    await button.click();
+  }
+  await page.locator('.marks').waitFor();
 }
 
 async function openChrome(page) {

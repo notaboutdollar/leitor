@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampFontSize,
+  defaultFontSize,
   DEFAULT_FONT_SIZE,
   nextLineSpacing,
   readReaderPrefs,
@@ -35,12 +36,16 @@ describe('reader prefs', () => {
       viewMode: null,
       fontSize: DEFAULT_FONT_SIZE,
       spacing: 'normal',
+      fontSizeSet: false,
     });
     expect(readReaderPrefs(memory({ 'leitor-reader': '{not json' }))).toEqual({
       viewMode: null,
       fontSize: DEFAULT_FONT_SIZE,
       spacing: 'normal',
+      fontSizeSet: false,
     });
+    expect(defaultFontSize(390)).toBe(20);
+    expect(defaultFontSize(1024)).toBe(22);
   });
 
   it('persists the mode, font size, and spacing the reader writes', () => {
@@ -50,6 +55,7 @@ describe('reader prefs', () => {
       viewMode: 'text',
       fontSize: 28,
       spacing: 'loose',
+      fontSizeSet: true,
     });
     expect(nextLineSpacing('loose')).toBe('tight');
     expect(nextLineSpacing('tight')).toBe('normal');

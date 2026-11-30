@@ -16,6 +16,9 @@ import {
   progressPercent,
   remainingPagesLabel,
   stepZoom,
+  bookmarkDateLabel,
+  bookmarkSnippet,
+  sanitizeBookmarks,
   toggleBookmark,
 } from './reading.ts';
 
@@ -49,11 +52,34 @@ describe('clampPage', () => {
 });
 
 describe('bookmarks', () => {
-  it('adds, removes, dedupes, and sorts', () => {
-    expect(toggleBookmark([3], 1, 6)).toEqual([1, 3]);
-    expect(toggleBookmark([1, 3, 3], 3, 6)).toEqual([1]);
-    expect(toggleBookmark([5], 0, 6)).toEqual([1, 5]);
-    expect(toggleBookmark([2], 9, 4)).toEqual([2, 4]);
+  it('adds, removes, dedupes, and sorts, keeping a snippet and date', () => {
+    const added = toggleBookmark([3], 1, 6, { snippet: 'The beginning of the chapter.', createdAt: 1000 });
+    expect(added).toEqual([
+      { page: 1, snippet: 'The beginning of the chapter.', createdAt: 1000 },
+      { page: 3, snippet: '', createdAt: 0 },
+    ]);
+    expect(toggleBookmark(added, 3, 6)).toEqual([
+      { page: 1, snippet: 'The beginning of the chapter.', createdAt: 1000 },
+    ]);
+    expect(toggleBookmark([5], 0, 6).map((item) => item.page)).toEqual([1, 5]);
+    expect(toggleBookmark([2], 9, 4).map((item) => item.page)).toEqual([2, 4]);
+  });
+
+  it('migrates plain page numbers and trims a long snippet', () => {
+    const migrated = sanitizeBookmarks([4, 1, 1, { page: 2, snippet: '  Hello   world  ', createdAt: 9 }], 6);
+    expect(migrated.map((item) => item.page)).toEqual([1, 2, 4]);
+    expect(migrated[1]).toMatchObject({ snippet: 'Hello world', createdAt: 9 });
+    const long = 'word '.repeat(80);
+    expect(bookmarkSnippet(long).endsWith('…')).toBe(true);
+    expect(bookmarkSnippet(long).length).toBeLessThanOrEqual(140);
+    expect(bookmarkSnippet('  short note  ')).toBe('short note');
+  });
+
+  it('labels bookmark dates in Portuguese', () => {
+    const noon = new Date('2026-11-30T12:00:00-03:00').getTime();
+    expect(bookmarkDateLabel(noon, noon)).toBe('Hoje');
+    expect(bookmarkDateLabel(noon - 24 * 60 * 60 * 1000, noon)).toBe('Ontem');
+    expect(bookmarkDateLabel(0, noon)).toBe('');
   });
 });
 

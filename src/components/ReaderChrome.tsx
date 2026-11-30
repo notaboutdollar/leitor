@@ -8,6 +8,7 @@ import {
   IconMinus,
   IconPlus,
   IconSpacing,
+  IconTrash,
 } from './Icons.tsx';
 import { ThemePicker } from './ThemePicker.tsx';
 import {
@@ -19,8 +20,10 @@ import {
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  bookmarkDateLabel,
   progressPercent,
   remainingPagesLabel,
+  type Bookmark,
   type ThemeName,
 } from '../lib/reading.ts';
 
@@ -32,7 +35,7 @@ type ReaderChromeProps = {
   zoom: number;
   theme: ThemeName;
   bookmarked: boolean;
-  bookmarks: number[];
+  bookmarks: Bookmark[];
   marksOpen: boolean;
   mode: ViewMode;
   fontSize: number;
@@ -46,6 +49,7 @@ type ReaderChromeProps = {
   onToggleBookmark: () => void;
   onToggleMarks: () => void;
   onJump: (page: number) => void;
+  onRemoveBookmark: (page: number) => void;
   onMode: (mode: ViewMode) => void;
   onFontSize: (direction: 'in' | 'out') => void;
   onSpacing: () => void;
@@ -74,6 +78,7 @@ export function ReaderChrome({
   onToggleBookmark,
   onToggleMarks,
   onJump,
+  onRemoveBookmark,
   onMode,
   onFontSize,
   onSpacing,
@@ -96,10 +101,12 @@ export function ReaderChrome({
           type="button"
           className={bookmarked ? 'icon-btn bookmark is-on' : 'icon-btn bookmark'}
           aria-pressed={bookmarked}
-          aria-label={bookmarked ? 'Remover marcador' : 'Marcar esta página'}
+          aria-label="Marcar página"
+          title="Marcar página"
           onClick={onToggleBookmark}
         >
           <IconBookmark filled={bookmarked} />
+          <span className="bookmark-label">{bookmarked ? 'Marcada' : 'Marcar'}</span>
         </button>
       </header>
       <footer className="bottombar bar" inert={!visible}>
@@ -114,21 +121,38 @@ export function ReaderChrome({
               </div>
               {bookmarks.length === 0 ? (
                 <p className="marks-empty">
-                  Nenhum marcador ainda. Marque a página atual para voltar a ela depois.
+                  Nenhum marcador ainda. Toque em <strong>Marcar página</strong>, no alto à direita,
+                  para guardar esta página e voltar a ela depois.
                 </p>
               ) : (
                 <ul className="marks-scroll">
                   {bookmarks.map((item) => (
-                    <li key={item}>
+                    <li key={item.page} className="mark-row">
                       <button
                         type="button"
                         className="mark-item"
-                        aria-current={item === page ? 'page' : undefined}
-                        onClick={() => onJump(item)}
+                        aria-current={item.page === page ? 'page' : undefined}
+                        onClick={() => onJump(item.page)}
                       >
                         <IconBookmark filled className="icon mark-icon" />
-                        <span className="mark-page">Página {item}</span>
-                        <span className="mark-pct">{progressPercent(item, pageCount, true)}%</span>
+                        <span className="mark-body">
+                          <span className="mark-page">Página {item.page}</span>
+                          {item.snippet ? <span className="mark-snippet">{item.snippet}</span> : null}
+                          <span className="mark-meta">
+                            {bookmarkDateLabel(item.createdAt)
+                              ? `${bookmarkDateLabel(item.createdAt)} · `
+                              : ''}
+                            {progressPercent(item.page, pageCount, true)}%
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn mark-remove"
+                        aria-label={`Remover marcador da página ${item.page}`}
+                        onClick={() => onRemoveBookmark(item.page)}
+                      >
+                        <IconTrash />
                       </button>
                     </li>
                   ))}

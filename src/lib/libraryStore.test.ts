@@ -57,12 +57,13 @@ describe('library store', () => {
 
     expect(await library.saveProgress(book.id, 99)).toMatchObject({ lastPage: 6, opened: true, zoom: 1 });
     expect(await library.saveProgress(book.id, 0)).toMatchObject({ lastPage: 1, opened: true });
-    const marked = await library.toggleBookmark(book.id, 2);
-    expect(marked?.bookmarks).toEqual([2]);
+    const marked = await library.toggleBookmark(book.id, 2, 'A short note from the page.');
+    expect(marked?.bookmarks).toMatchObject([{ page: 2, snippet: 'A short note from the page.' }]);
+    expect(marked?.bookmarks[0]?.createdAt).toBeGreaterThan(0);
     const zoomed = await library.saveZoom(book.id, 10);
-    expect(zoomed).toMatchObject({ zoom: 3, lastPage: 1, bookmarks: [2] });
+    expect(zoomed).toMatchObject({ zoom: 3, lastPage: 1, bookmarks: [{ page: 2 }] });
     const moved = await library.saveProgress(book.id, 4);
-    expect(moved).toMatchObject({ lastPage: 4, zoom: 3, bookmarks: [2] });
+    expect(moved).toMatchObject({ lastPage: 4, zoom: 3, bookmarks: [{ page: 2 }] });
     expect((await library.toggleBookmark(book.id, 2))?.bookmarks).toEqual([]);
     expect(await library.saveZoom('missing', 2)).toBeNull();
     expect(await library.saveProgress('missing', 2)).toBeNull();
@@ -122,9 +123,8 @@ describe('library store', () => {
       opened: true,
       lastReadAt: Number.NaN,
       zoom: 99,
-      bookmarks: [4, 1, 1],
     });
-    await kv.set('book:bad', broken);
+    await kv.set('book:bad', { ...broken, bookmarks: [4, 1, 1] });
     await kv.set('books', ['bad', 'bad']);
     expect(await library.list()).toEqual([
       {
@@ -137,7 +137,7 @@ describe('library store', () => {
         opened: true,
         lastReadAt: 0,
         zoom: 3,
-        bookmarks: [1],
+        bookmarks: [{ page: 1, snippet: '', createdAt: 0 }],
         cover: '',
       },
     ]);

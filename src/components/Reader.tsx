@@ -3,9 +3,10 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ReaderChrome } from './ReaderChrome.tsx';
 import { TextFlow } from './TextFlow.tsx';
 import { IconBack, IconBookOpen } from './Icons.tsx';
-import { loadPdf, releasePdf } from '../lib/pdf.ts';
+import { getPageTextItems, loadPdf, releasePdf } from '../lib/pdf.ts';
 import type { BookMeta, Library } from '../lib/libraryStore.ts';
 import {
+  defaultFontSize,
   nextLineSpacing,
   readReaderPrefs,
   stepFontSize,
@@ -14,18 +15,24 @@ import {
   type ViewMode,
 } from '../lib/readerPrefs.ts';
 import {
+  bookmarkSnippet,
   clampOffset,
   clampPage,
   clampZoom,
   fitPage,
+  isPageBookmarked,
   pageOverflows,
+  sanitizeBookmarks,
   stepZoom,
+  type Bookmark,
   type ThemeName,
 } from '../lib/reading.ts';
 import { zoomAround } from '../lib/zoomFocus.ts';
 import { usePageRenderer } from '../reader/usePageRenderer.ts';
 import { usePageTurn } from '../reader/usePageTurn.ts';
 import { probeBookText, usePageText } from '../reader/usePageText.ts';
+import { useChromeInsets } from '../reader/useChromeInsets.ts';
+import { reflowPage } from '../lib/reflow.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
 type ReaderProps = {
@@ -63,7 +70,10 @@ export default function Reader({
   );
   const [zoom, setZoom] = useState(() => clampZoom(initial?.zoom ?? 1));
   const [targetZoom, setTargetZoom] = useState(() => clampZoom(initial?.zoom ?? 1));
-  const [bookmarks, setBookmarks] = useState<number[]>(() => initial?.bookmarks ?? []);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>(() =>
+    sanitizeBookmarks(initial?.bookmarks ?? [], initial?.pageCount ?? 1),
+  );
+  const [toast, setToast] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [chrome, setChrome] = useState(false);
@@ -76,6 +86,7 @@ export default function Reader({
   const [waitingPage, setWaitingPage] = useState<number | null>(null);
   const [mode, setMode] = useState<ViewMode>(() => prefs.viewMode ?? 'text');
   const [modeReady, setModeReady] = useState(() => prefs.viewMode === 'page');
+  const fontCustomized = useRef(prefs.fontSizeSet);
   const [fontSize, setFontSize] = useState(prefs.fontSize);
   const [spacing, setSpacing] = useState<LineSpacing>(prefs.spacing);
   const [fullscreen, setFullscreen] = useState(false);
@@ -183,7 +194,10 @@ export default function Reader({
         const nextZoom = clampZoom(meta.zoom);
         setZoom(nextZoom);
         setTargetZoom(nextZoom);
-        setBookmarks(meta.bookmarks);
+        setBookmarks(sanitizeBookmarks(meta.bookmarks, meta.pageCount));
+        if (meta.opened) {
+          setToast(`Você parou na página ${clampPage(meta.lastPage, meta.pageCount)}`);
+        }
         const storedMode = readReaderPrefs().viewMode;
         if (storedMode === 'page') {
           setMode('page');
@@ -233,13 +247,24 @@ export default function Reader({
   }, [ready, zoom, bookId, library, onBook, enqueue]);
 
   const pageCount = book?.pageCount ?? initial?.pageCount ?? 1;
-  const padding = view.width >= 900 ? 56 : 14;
+  const chromeInsets = useChromeInsets(shellRef, chrome, `${marksOpen}:${mode}:${fontSize}`);
+  const chromeTop = chrome ? chromeInsets.top : 0;
+  const chromeBottom = chrome ? chromeInsets.bottom : 0;
+  const pageViewHeight = Math.max(1, view.height - chromeTop - chromeBottom);
+  const padding = view.width >= 900 ? (pageViewHeight < 680 ? 20 : 36) : 14;
+
+  useEffect(() => {
+    if (fontCustomized.current || view.width < 2) return;
+    const next = defaultFontSize(view.width);
+    setFontSize((current) => (current === next ? current : next));
+  }, [view.width]);
+
   const { layoutFit, pageSize, status, retry } = usePageRenderer({
     pdf: ready && mode === 'page' ? doc : null,
     page,
     pageCount,
     viewWidth: view.width,
-    viewHeight: view.height,
+    viewHeight: pageViewHeight,
     zoom: targetZoom,
     layoutZoom: zoom,
     padding,
@@ -265,7 +290,7 @@ export default function Reader({
       pageWidth: pageSize.width,
       pageHeight: pageSize.height,
       viewWidth: view.width,
-      viewHeight: view.height,
+      viewHeight: pageViewHeight,
       zoom: targetZoom,
       padding,
     });
@@ -288,7 +313,7 @@ export default function Reader({
     );
     setZoom(targetZoom);
     setGestureScale(1);
-  }, [status, targetZoom, zoom, layoutFit, pageSize, view.width, view.height, padding]);
+  }, [status, targetZoom, zoom, layoutFit, pageSize, view.width, view.height, pageViewHeight, padding]);
 
   const overflows = layoutFit
     ? pageOverflows(
@@ -474,6 +499,7 @@ export default function Reader({
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         if (modeRef.current === 'text') {
+          fontCustomized.current = true;
           setFontSize((current) => {
             const next = stepFontSize(current, 'in');
             writeReaderPrefs({ fontSize: next });
@@ -486,6 +512,7 @@ export default function Reader({
       } else if (event.key === '-' || event.key === '_') {
         event.preventDefault();
         if (modeRef.current === 'text') {
+          fontCustomized.current = true;
           setFontSize((current) => {
             const next = stepFontSize(current, 'out');
             writeReaderPrefs({ fontSize: next });
@@ -504,10 +531,29 @@ export default function Reader({
     return () => window.removeEventListener('keydown', onKey);
   }, [marksOpen, onBack, ready, turn, pageCount, focusCenter]);
 
-  function toggleBookmark() {
-    const target = pageRef.current;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  async function snippetFor(target: number): Promise<string> {
+    if (modeRef.current === 'text' && text.status === 'ready' && pageRef.current === target) {
+      return bookmarkSnippet(text.blocks.map((block) => block.text).join(' '));
+    }
+    if (!doc) return '';
+    try {
+      const items = await getPageTextItems(doc, target, new AbortController().signal);
+      return bookmarkSnippet(reflowPage(items).map((block) => block.text).join(' '));
+    } catch {
+      return '';
+    }
+  }
+
+  function toggleBookmarkAt(target = pageRef.current) {
     enqueue(async () => {
-      const meta = await library.toggleBookmark(bookId, target);
+      const snippet = isPageBookmarked(bookmarks, target) ? '' : await snippetFor(target);
+      const meta = await library.toggleBookmark(bookId, target, snippet);
       if (!meta) return;
       onBook(meta);
       if (mounted.current) setBookmarks(meta.bookmarks);
@@ -531,7 +577,15 @@ export default function Reader({
       data-spacing={spacing}
       data-fullscreen={fullscreen ? 'on' : 'off'}
       data-zoom={zoom}
-      style={{ '--text-size': `${fontSize}px` } as CSSProperties}
+      data-chrome-top={Math.round(chromeTop)}
+      data-chrome-bottom={Math.round(chromeBottom)}
+      style={
+        {
+          '--text-size': `${fontSize}px`,
+          '--chrome-top': `${chromeTop}px`,
+          '--chrome-bottom': `${chromeBottom}px`,
+        } as CSSProperties
+      }
     >
       <p className="sr-only" aria-live="polite">
         Página {page} de {pageCount}
@@ -612,7 +666,7 @@ export default function Reader({
           pageCount={pageCount}
           zoom={zoom}
           theme={theme}
-          bookmarked={bookmarks.includes(page)}
+          bookmarked={isPageBookmarked(bookmarks, page)}
           bookmarks={bookmarks}
           marksOpen={marksOpen}
           mode={mode}
@@ -627,14 +681,16 @@ export default function Reader({
             setTargetZoom((current) => stepZoom(current, direction));
           }}
           onPage={(next) => setPage(clampPage(next, pageCount))}
-          onToggleBookmark={toggleBookmark}
+          onToggleBookmark={() => toggleBookmarkAt(page)}
           onToggleMarks={() => setMarksOpen((openMarks) => !openMarks)}
+          onRemoveBookmark={(target) => toggleBookmarkAt(target)}
           onJump={(next) => {
             setPage(clampPage(next, pageCount));
             setMarksOpen(false);
           }}
           onMode={changeMode}
           onFontSize={(direction) => {
+            fontCustomized.current = true;
             setFontSize((current) => {
               const next = stepFontSize(current, direction);
               writeReaderPrefs({ fontSize: next });
@@ -650,6 +706,11 @@ export default function Reader({
           }}
           onFullscreen={toggleFullscreen}
         />
+      )}
+      {toast && (
+        <p className="toast" role="status">
+          {toast}
+        </p>
       )}
     </section>
   );

@@ -5,6 +5,7 @@ import {
   isTheme,
   sanitizeBookmarks,
   toggleBookmark,
+  type Bookmark,
   type ThemeName,
 } from './reading.ts';
 
@@ -19,7 +20,7 @@ export type BookMeta = {
   /** When the reading position was last saved (0 if never). Picks "Continuar lendo". */
   lastReadAt: number;
   zoom: number;
-  bookmarks: number[];
+  bookmarks: Bookmark[];
   cover: string;
 };
 
@@ -133,10 +134,10 @@ export function createLibrary(kv: Kv, now: () => number = Date.now) {
       return patch(id, (book) => ({ ...book, zoom }));
     },
 
-    toggleBookmark(id: string, page: number) {
+    toggleBookmark(id: string, page: number, snippet = '') {
       return patch(id, (book) => ({
         ...book,
-        bookmarks: toggleBookmark(book.bookmarks, page, book.pageCount),
+        bookmarks: toggleBookmark(book.bookmarks, page, book.pageCount, { snippet, createdAt: now() }),
       }));
     },
 
