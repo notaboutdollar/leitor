@@ -10,6 +10,7 @@ import {
   describeOpenError,
   displayTitle,
   fitPage,
+  renderPixelRatio,
   monogram,
   pageOverflows,
   progressPercent,
@@ -173,5 +174,19 @@ describe('describeOpenError', () => {
       'Sem espaço livre neste aparelho para salvar o PDF.',
     );
     expect(describeOpenError(new Error('nope'), 'a.pdf')).toBe('Não foi possível abrir “a.pdf”.');
+  });
+});
+
+describe('renderPixelRatio', () => {
+  it('uses the device ratio up to the cap', () => {
+    expect(renderPixelRatio(400, 600, 2)).toBe(2);
+    expect(renderPixelRatio(400, 600, 4)).toBe(3);
+    expect(renderPixelRatio(400, 600, 0)).toBe(1);
+  });
+
+  it('lowers the ratio when the bitmap would be huge', () => {
+    expect(renderPixelRatio(8000, 8000, 3)).toBe(1);
+    expect(renderPixelRatio(5000, 5000, 3)).toBeLessThan(3);
+    expect(renderPixelRatio(5000, 5000, 3)).toBeGreaterThanOrEqual(1);
   });
 });

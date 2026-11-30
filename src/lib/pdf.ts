@@ -1,4 +1,6 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+import { renderPixelRatio } from './reading.ts';
+import { itemsFromTextContent, type PdfTextItem } from './reflow.ts';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -70,7 +72,7 @@ export async function renderPageBitmap(
   }
 
   const base = pdfPage.getViewport({ scale: 1 });
-  const pixelRatio = Math.min(3, Math.max(1, dpr));
+  const pixelRatio = renderPixelRatio(cssWidth, cssHeight, dpr);
   const viewport = pdfPage.getViewport({ scale: (cssWidth / base.width) * pixelRatio });
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(viewport.width));
@@ -104,4 +106,25 @@ function isRenderCancel(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('name' in error)) return false;
   const name = String(error.name);
   return name === 'RenderingCancelledException' || name === 'AbortException';
+}
+
+
+export async function getPageTextItems(
+  pdf: PDFDocumentProxy,
+  pageNumber: number,
+  signal: AbortSignal,
+): Promise<PdfTextItem[]> {
+  if (signal.aborted) return [];
+  const pdfPage = await pdf.getPage(pageNumber);
+  if (signal.aborted) {
+    pdfPage.cleanup();
+    return [];
+  }
+  try {
+    const content = await pdfPage.getTextContent();
+    if (signal.aborted) return [];
+    return itemsFromTextContent(content);
+  } finally {
+    pdfPage.cleanup();
+  }
 }

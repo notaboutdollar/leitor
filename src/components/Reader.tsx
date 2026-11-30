@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ReaderChrome } from './ReaderChrome.tsx';
 import { IconBack, IconBookOpen } from './Icons.tsx';
 import { loadPdf, releasePdf } from '../lib/pdf.ts';
 import type { BookMeta, Library } from '../lib/libraryStore.ts';
+import {
+  nextLineSpacing,
+  readReaderPrefs,
+  stepFontSize,
+  writeReaderPrefs,
+  type LineSpacing,
+  type ViewMode,
+} from '../lib/readerPrefs.ts';
 import {
   clampOffset,
   clampPage,
@@ -14,6 +22,7 @@ import {
 } from '../lib/reading.ts';
 import { usePageRenderer } from '../reader/usePageRenderer.ts';
 import { usePageTurn } from '../reader/usePageTurn.ts';
+import { probeBookText, usePageText } from '../reader/usePageText.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
 type ReaderProps = {
@@ -35,10 +44,12 @@ export default function Reader({
   onBook,
   onBack,
 }: ReaderProps) {
+  const prefs = readReaderPrefs();
   const shellRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tapRef = useRef<HTMLDivElement>(null);
+  const textPaneRef = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
   const mounted = useRef(true);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -47,6 +58,7 @@ export default function Reader({
     initial ? clampPage(initial.lastPage, initial.pageCount) : 1,
   );
   const [zoom, setZoom] = useState(() => clampZoom(initial?.zoom ?? 1));
+  const [targetZoom, setTargetZoom] = useState(() => clampZoom(initial?.zoom ?? 1));
   const [bookmarks, setBookmarks] = useState<number[]>(() => initial?.bookmarks ?? []);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,15 +70,23 @@ export default function Reader({
   const [view, setView] = useState({ width: 0, height: 0 });
   const [dpr, setDpr] = useState(readDpr);
   const [waitingPage, setWaitingPage] = useState<number | null>(null);
+  const [mode, setMode] = useState<ViewMode>(() => prefs.viewMode ?? 'text');
+  const [modeReady, setModeReady] = useState(() => prefs.viewMode === 'page');
+  const [fontSize, setFontSize] = useState(prefs.fontSize);
+  const [spacing, setSpacing] = useState<LineSpacing>(prefs.spacing);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenSupported, setFullscreenSupported] = useState(false);
 
   const pageRef = useRef(page);
   const zoomRef = useRef(zoom);
   const offsetRef = useRef(offset);
+  const modeRef = useRef(mode);
 
   useEffect(() => {
     pageRef.current = page;
     zoomRef.current = zoom;
     offsetRef.current = offset;
+    modeRef.current = mode;
   });
 
   if (offsetPage !== page) {
@@ -87,8 +107,14 @@ export default function Reader({
 
   useEffect(() => {
     mounted.current = true;
+    setFullscreenSupported(canFullscreen());
+    const sync = () => setFullscreen(isFullscreenActive());
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
     return () => {
       mounted.current = false;
+      document.removeEventListener('fullscreenchange', sync);
+      document.removeEventListener('webkitfullscreenchange', sync);
     };
   }, []);
 
@@ -119,6 +145,7 @@ export default function Reader({
 
   useEffect(() => {
     const state = { active: true };
+    const abort = new AbortController();
     let loaded: PDFDocumentProxy | null = null;
 
     const open = async () => {
@@ -138,8 +165,24 @@ export default function Reader({
         setDoc(pdf);
         setBook(meta);
         setPage(clampPage(meta.lastPage, meta.pageCount));
-        setZoom(clampZoom(meta.zoom));
+        const nextZoom = clampZoom(meta.zoom);
+        setZoom(nextZoom);
+        setTargetZoom(nextZoom);
         setBookmarks(meta.bookmarks);
+        const storedMode = readReaderPrefs().viewMode;
+        if (storedMode === 'page') {
+          setMode('page');
+          setModeReady(true);
+        } else {
+          const hasText = await probeBookText(
+            pdf,
+            [clampPage(meta.lastPage, meta.pageCount), 1, 2, Math.round(meta.pageCount / 2)],
+            abort.signal,
+          );
+          if (!state.active) return;
+          setMode(hasText || storedMode === 'text' ? 'text' : 'page');
+          setModeReady(true);
+        }
         setReady(true);
       } catch {
         if (state.active) setError('Não foi possível abrir este livro.');
@@ -149,6 +192,7 @@ export default function Reader({
     void open();
     return () => {
       state.active = false;
+      abort.abort();
       if (loaded) void releasePdf(loaded);
     };
   }, [bookId, library]);
@@ -174,22 +218,43 @@ export default function Reader({
   }, [ready, zoom, bookId, library, onBook, enqueue]);
 
   const padding = view.width >= 900 ? 56 : 14;
-  const { fit, status, retry } = usePageRenderer({
-    pdf: ready ? doc : null,
+  const { layoutFit, status, retry } = usePageRenderer({
+    pdf: ready && mode === 'page' ? doc : null,
     page,
     pageCount: book?.pageCount ?? 1,
     viewWidth: view.width,
     viewHeight: view.height,
-    zoom,
+    zoom: targetZoom,
+    layoutZoom: zoom,
     padding,
     dpr,
     canvasRef,
   });
-  usePageTurn(sheetRef, page, status === 'ready');
 
-  const overflows = fit
-    ? pageOverflows(fit.cssWidth, fit.cssHeight, view.width, view.height)
+  useEffect(() => {
+    if (status !== 'ready' && status !== 'error') return;
+    if (targetZoom === zoom) return;
+    setZoom(targetZoom);
+    setGestureScale(1);
+    setOffset((current) =>
+      layoutFit
+        ? clampOffset(current, layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height)
+        : { x: 0, y: 0 },
+    );
+  }, [status, targetZoom, zoom, layoutFit, view.width, view.height]);
+
+  usePageTurn(sheetRef, page, mode === 'page' && status === 'ready');
+
+  const overflows = layoutFit
+    ? pageOverflows(layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height)
     : false;
+
+  const text = usePageText(ready ? doc : null, page, mode === 'text');
+
+  useEffect(() => {
+    if (mode !== 'text') return;
+    textPaneRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [page, mode]);
 
   useEffect(() => {
     if (status === 'ready') return;
@@ -211,10 +276,22 @@ export default function Reader({
     });
   }, []);
 
+  const changeMode = useCallback((next: ViewMode) => {
+    setMode(next);
+    writeReaderPrefs({ viewMode: next });
+    setGestureScale(1);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    void requestToggleFullscreen();
+  }, []);
+
   useReaderGestures(
-    tapRef,
+    mode === 'text' ? textPaneRef : tapRef,
     {
-      pageOverflows: overflows,
+      pageOverflows: mode === 'page' && overflows,
+      allowVerticalScroll: mode === 'text',
       getOffset: () => offsetRef.current,
       onTap: (zone) => {
         if (zone === 'prev') turn(-1);
@@ -223,16 +300,31 @@ export default function Reader({
       },
       onSwipe: (direction) => turn(direction === 'next' ? 1 : -1),
       onPan: (next) => {
-        if (!fit) return;
-        setOffset(clampOffset(next, fit.cssWidth, fit.cssHeight, view.width, view.height));
+        if (!layoutFit || mode !== 'page') return;
+        setOffset(clampOffset(next, layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height));
       },
       onPinch: (ratio) => {
+        if (mode !== 'page') return;
         const next = clampZoom(zoomRef.current * ratio);
         setGestureScale(zoomRef.current === 0 ? 1 : next / zoomRef.current);
       },
       onPinchEnd: (ratio) => {
-        setZoom((current) => clampZoom(current * ratio));
-        setGestureScale(1);
+        if (mode !== 'page') return;
+        const next = clampZoom(zoomRef.current * ratio);
+        if (next === zoomRef.current) {
+          setGestureScale(1);
+          return;
+        }
+        setGestureScale(zoomRef.current === 0 ? 1 : next / zoomRef.current);
+        setTargetZoom(next);
+      },
+      onDoubleTap: () => {
+        if (mode !== 'page') return;
+        if (zoomRef.current <= 1 && targetZoom <= 1) return;
+        setTargetZoom(1);
+        setOffset({ x: 0, y: 0 });
+        setChrome(false);
+        setMarksOpen(false);
       },
     },
     ready && !error,
@@ -247,6 +339,10 @@ export default function Reader({
         target instanceof HTMLSelectElement;
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (isFullscreenActive()) {
+          void exitFullscreen();
+          return;
+        }
         if (marksOpen) {
           setMarksOpen(false);
           return;
@@ -269,10 +365,26 @@ export default function Reader({
         setPage(book?.pageCount ?? 1);
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
-        setZoom((current) => stepZoom(current, 'in'));
+        if (modeRef.current === 'text') {
+          setFontSize((current) => {
+            const next = stepFontSize(current, 'in');
+            writeReaderPrefs({ fontSize: next });
+            return next;
+          });
+        } else {
+          setTargetZoom((current) => stepZoom(current, 'in'));
+        }
       } else if (event.key === '-' || event.key === '_') {
         event.preventDefault();
-        setZoom((current) => stepZoom(current, 'out'));
+        if (modeRef.current === 'text') {
+          setFontSize((current) => {
+            const next = stepFontSize(current, 'out');
+            writeReaderPrefs({ fontSize: next });
+            return next;
+          });
+        } else {
+          setTargetZoom((current) => stepZoom(current, 'out'));
+        }
       } else if (event.key === ' ' && !(target instanceof HTMLButtonElement)) {
         event.preventDefault();
         turn(event.shiftKey ? -1 : 1);
@@ -295,6 +407,7 @@ export default function Reader({
   const title = book?.title ?? initial?.title ?? 'Leitor';
   const pageCount = book?.pageCount ?? initial?.pageCount ?? 1;
   const sheetHidden = status !== 'ready';
+  const open = !error && ready && modeReady;
 
   return (
     <section
@@ -304,6 +417,11 @@ export default function Reader({
       data-page={page}
       data-pages={pageCount}
       data-chrome={chrome ? 'open' : 'closed'}
+      data-mode={open ? mode : undefined}
+      data-font-size={fontSize}
+      data-spacing={spacing}
+      data-fullscreen={fullscreen ? 'on' : 'off'}
+      style={{ '--text-size': `${fontSize}px` } as CSSProperties}
     >
       <p className="sr-only" aria-live="polite">
         Página {page} de {pageCount}
@@ -317,7 +435,7 @@ export default function Reader({
           <p className="reader-message">{error}</p>
         </div>
       )}
-      {!error && !ready && (
+      {!error && (!ready || !modeReady) && (
         <div className="reader-fallback">
           <button type="button" className="solo-back" onClick={onBack} aria-label="Voltar à biblioteca">
             <IconBack />
@@ -329,7 +447,7 @@ export default function Reader({
           </div>
         </div>
       )}
-      {!error && ready && (
+      {open && mode === 'page' && (
         <>
           <div className="stage">
             <div
@@ -337,10 +455,10 @@ export default function Reader({
               className="sheet"
               data-hidden={sheetHidden ? 'true' : 'false'}
               style={
-                fit
+                layoutFit
                   ? {
-                      width: fit.cssWidth,
-                      height: fit.cssHeight,
+                      width: layoutFit.cssWidth,
+                      height: layoutFit.cssHeight,
                       transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${gestureScale})`,
                     }
                   : undefined
@@ -361,28 +479,88 @@ export default function Reader({
               </button>
             </div>
           )}
-          <ReaderChrome
-            visible={chrome}
-            title={title}
-            page={page}
-            pageCount={pageCount}
-            zoom={zoom}
-            theme={theme}
-            bookmarked={bookmarks.includes(page)}
-            bookmarks={bookmarks}
-            marksOpen={marksOpen}
-            onBack={onBack}
-            onTheme={onTheme}
-            onZoom={(direction) => setZoom((current) => stepZoom(current, direction))}
-            onPage={(next) => setPage(clampPage(next, pageCount))}
-            onToggleBookmark={toggleBookmark}
-            onToggleMarks={() => setMarksOpen((open) => !open)}
-            onJump={(next) => {
-              setPage(clampPage(next, pageCount));
-              setMarksOpen(false);
-            }}
-          />
         </>
+      )}
+      {open && mode === 'text' && (
+        <div ref={textPaneRef} className="text-pane" data-spacing={spacing}>
+          <div className="text-flow" lang="pt-BR">
+            {text.status === 'error' && (
+              <div className="text-empty">
+                <p>Não foi possível ler o texto desta página.</p>
+                <button type="button" className="btn btn-accent" onClick={text.retry}>
+                  Tentar de novo
+                </button>
+              </div>
+            )}
+            {text.status === 'ready' && !text.hasText && (
+              <div className="text-empty">
+                <p>
+                  Esta página não tem texto que o Leitor consiga extrair. Pode ser uma imagem
+                  digitalizada.
+                </p>
+                <button type="button" className="btn btn-accent" onClick={() => changeMode('page')}>
+                  Ver como página
+                </button>
+              </div>
+            )}
+            {text.status === 'ready' &&
+              text.hasText &&
+              text.blocks.map((block, index) =>
+                block.type === 'heading' ? (
+                  <h2 key={`${page}-${index}`}>{block.text}</h2>
+                ) : (
+                  <p key={`${page}-${index}`}>{block.text}</p>
+                ),
+              )}
+            {(text.status === 'loading' || text.status === 'idle') && (
+              <p className="text-wait">Lendo o texto da página…</p>
+            )}
+          </div>
+        </div>
+      )}
+      {open && (
+        <ReaderChrome
+          visible={chrome}
+          title={title}
+          page={page}
+          pageCount={pageCount}
+          zoom={zoom}
+          theme={theme}
+          bookmarked={bookmarks.includes(page)}
+          bookmarks={bookmarks}
+          marksOpen={marksOpen}
+          mode={mode}
+          fontSize={fontSize}
+          spacing={spacing}
+          fullscreenSupported={fullscreenSupported}
+          fullscreen={fullscreen}
+          onBack={onBack}
+          onTheme={onTheme}
+          onZoom={(direction) => setTargetZoom((current) => stepZoom(current, direction))}
+          onPage={(next) => setPage(clampPage(next, pageCount))}
+          onToggleBookmark={toggleBookmark}
+          onToggleMarks={() => setMarksOpen((openMarks) => !openMarks)}
+          onJump={(next) => {
+            setPage(clampPage(next, pageCount));
+            setMarksOpen(false);
+          }}
+          onMode={changeMode}
+          onFontSize={(direction) => {
+            setFontSize((current) => {
+              const next = stepFontSize(current, direction);
+              writeReaderPrefs({ fontSize: next });
+              return next;
+            });
+          }}
+          onSpacing={() => {
+            setSpacing((current) => {
+              const next = nextLineSpacing(current);
+              writeReaderPrefs({ spacing: next });
+              return next;
+            });
+          }}
+          onFullscreen={toggleFullscreen}
+        />
       )}
     </section>
   );
@@ -392,4 +570,43 @@ function readDpr(): number {
   const ratio = window.devicePixelRatio || 1;
   if (!Number.isFinite(ratio) || ratio < 1) return 1;
   return Math.min(3, ratio);
+}
+
+function canFullscreen(): boolean {
+  const doc = document as Document & { webkitFullscreenEnabled?: boolean };
+  return Boolean(doc.fullscreenEnabled || doc.webkitFullscreenEnabled);
+}
+
+function isFullscreenActive(): boolean {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+}
+
+async function requestToggleFullscreen(): Promise<void> {
+  const element = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+  try {
+    if (isFullscreenActive()) {
+      if (doc.exitFullscreen) await doc.exitFullscreen();
+      else await doc.webkitExitFullscreen?.();
+      return;
+    }
+    if (element.requestFullscreen) await element.requestFullscreen();
+    else await element.webkitRequestFullscreen?.();
+  } catch {
+    // The user or the browser can refuse the request.
+  }
+}
+
+async function exitFullscreen(): Promise<void> {
+  const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+  try {
+    if (!isFullscreenActive()) return;
+    if (doc.exitFullscreen) await doc.exitFullscreen();
+    else await doc.webkitExitFullscreen?.();
+  } catch {
+    // Already left fullscreen.
+  }
 }

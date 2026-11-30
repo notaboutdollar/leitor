@@ -157,6 +157,25 @@ export function describeOpenError(error: unknown, fileName: string): string {
   return `Não foi possível abrir “${fileName}”.`;
 }
 
+
+export const MAX_RENDER_DPR = 3;
+export const MAX_RENDER_EDGE = 8192;
+export const MAX_RENDER_PIXELS = 16_777_216;
+
+/** Backing-store multiplier for a page bitmap: device pixels, with a memory cap. */
+export function renderPixelRatio(cssWidth: number, cssHeight: number, dpr: number): number {
+  const requested = Math.min(MAX_RENDER_DPR, Math.max(1, Number.isFinite(dpr) ? dpr : 1));
+  const width = Math.max(1, cssWidth);
+  const height = Math.max(1, cssHeight);
+  const limit = Math.min(
+    requested,
+    MAX_RENDER_EDGE / width,
+    MAX_RENDER_EDGE / height,
+    Math.sqrt(MAX_RENDER_PIXELS / (width * height)),
+  );
+  return Math.max(1, Math.round(limit * 100) / 100);
+}
+
 function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(max, Math.max(min, value)) + 0;

@@ -98,6 +98,30 @@ export function IconAlert({ className }: IconProps) {
   );
 }
 
+export function IconExpand({ className }: IconProps) {
+  return (
+    <Stroke className={className}>
+      <path d="M8.5 4.5H4.5v4M15.5 4.5h4v4M8.5 19.5H4.5v-4M15.5 19.5h4v-4" />
+    </Stroke>
+  );
+}
+
+export function IconCompress({ className }: IconProps) {
+  return (
+    <Stroke className={className}>
+      <path d="M4.5 8.5h4v-4M19.5 8.5h-4v-4M4.5 15.5h4v4M19.5 15.5h-4v4" />
+    </Stroke>
+  );
+}
+
+export function IconSpacing({ className }: IconProps) {
+  return (
+    <Stroke className={className}>
+      <path d="M5 6.5h14M5 12h14M5 17.5h14" />
+    </Stroke>
+  );
+}
+
 /** The Leitor mark: an open book with a copper ribbon, as on the app icon. */
 export function LogoMark({ className }: IconProps) {
   return (

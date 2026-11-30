@@ -1,6 +1,21 @@
 import type { CSSProperties } from 'react';
-import { IconBack, IconBookmark, IconMarks, IconMinus, IconPlus } from './Icons.tsx';
+import {
+  IconBack,
+  IconBookmark,
+  IconCompress,
+  IconExpand,
+  IconMarks,
+  IconMinus,
+  IconPlus,
+  IconSpacing,
+} from './Icons.tsx';
 import { ThemePicker } from './ThemePicker.tsx';
+import {
+  FONT_SIZES,
+  spacingLabel,
+  type LineSpacing,
+  type ViewMode,
+} from '../lib/readerPrefs.ts';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -19,6 +34,11 @@ type ReaderChromeProps = {
   bookmarked: boolean;
   bookmarks: number[];
   marksOpen: boolean;
+  mode: ViewMode;
+  fontSize: number;
+  spacing: LineSpacing;
+  fullscreenSupported: boolean;
+  fullscreen: boolean;
   onBack: () => void;
   onTheme: (theme: ThemeName) => void;
   onZoom: (direction: 'in' | 'out') => void;
@@ -26,6 +46,10 @@ type ReaderChromeProps = {
   onToggleBookmark: () => void;
   onToggleMarks: () => void;
   onJump: (page: number) => void;
+  onMode: (mode: ViewMode) => void;
+  onFontSize: (direction: 'in' | 'out') => void;
+  onSpacing: () => void;
+  onFullscreen: () => void;
 };
 
 export function ReaderChrome({
@@ -38,6 +62,11 @@ export function ReaderChrome({
   bookmarked,
   bookmarks,
   marksOpen,
+  mode,
+  fontSize,
+  spacing,
+  fullscreenSupported,
+  fullscreen,
   onBack,
   onTheme,
   onZoom,
@@ -45,9 +74,15 @@ export function ReaderChrome({
   onToggleBookmark,
   onToggleMarks,
   onJump,
+  onMode,
+  onFontSize,
+  onSpacing,
+  onFullscreen,
 }: ReaderChromeProps) {
   const percent = progressPercent(page, pageCount, true);
   const ratio = pageCount > 1 ? (page - 1) / (pageCount - 1) : 1;
+  const minFont = fontSize <= FONT_SIZES[0]!;
+  const maxFont = fontSize >= FONT_SIZES[FONT_SIZES.length - 1]!;
 
   return (
     <>
@@ -131,26 +166,78 @@ export function ReaderChrome({
           />
           <div className="tools">
             <ThemePicker theme={theme} onTheme={onTheme} variant="compact" />
+            <div className="mode-toggle" role="group" aria-label="Modo de leitura">
+              <button type="button" aria-pressed={mode === 'text'} onClick={() => onMode('text')}>
+                Texto
+              </button>
+              <button type="button" aria-pressed={mode === 'page'} onClick={() => onMode('page')}>
+                Página
+              </button>
+            </div>
             <div className="tools-end">
-              <div className="zoom" role="group" aria-label="Zoom">
+              {mode === 'text' ? (
+                <>
+                  <div className="zoom type-zoom" role="group" aria-label="Tamanho do texto">
+                    <button
+                      type="button"
+                      aria-label="Diminuir texto"
+                      disabled={minFont}
+                      onClick={() => onFontSize('out')}
+                    >
+                      <span className="type-mark is-small">A−</span>
+                    </button>
+                    <span className="zoom-readout">{fontSize}</span>
+                    <button
+                      type="button"
+                      aria-label="Aumentar texto"
+                      disabled={maxFont}
+                      onClick={() => onFontSize('in')}
+                    >
+                      <span className="type-mark is-large">A+</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Espaçamento entre linhas, atual: ${spacingLabel(spacing)}`}
+                    title={spacingLabel(spacing)}
+                    onClick={onSpacing}
+                  >
+                    <IconSpacing />
+                  </button>
+                </>
+              ) : (
+                <div className="zoom" role="group" aria-label="Zoom">
+                  <button
+                    type="button"
+                    aria-label="Diminuir zoom"
+                    disabled={zoom <= MIN_ZOOM}
+                    onClick={() => onZoom('out')}
+                  >
+                    <IconMinus />
+                  </button>
+                  <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
+                  <button
+                    type="button"
+                    aria-label="Aumentar zoom"
+                    disabled={zoom >= MAX_ZOOM}
+                    onClick={() => onZoom('in')}
+                  >
+                    <IconPlus />
+                  </button>
+                </div>
+              )}
+              {fullscreenSupported && (
                 <button
                   type="button"
-                  aria-label="Diminuir zoom"
-                  disabled={zoom <= MIN_ZOOM}
-                  onClick={() => onZoom('out')}
+                  className="icon-btn"
+                  aria-pressed={fullscreen}
+                  aria-label={fullscreen ? 'Sair da tela inteira' : 'Tela inteira'}
+                  onClick={onFullscreen}
                 >
-                  <IconMinus />
+                  {fullscreen ? <IconCompress /> : <IconExpand />}
                 </button>
-                <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
-                <button
-                  type="button"
-                  aria-label="Aumentar zoom"
-                  disabled={zoom >= MAX_ZOOM}
-                  onClick={() => onZoom('in')}
-                >
-                  <IconPlus />
-                </button>
-              </div>
+              )}
               <button
                 type="button"
                 className="icon-btn marks-btn"

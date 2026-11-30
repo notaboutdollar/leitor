@@ -3,12 +3,14 @@ import { classifyGesture, type TapZone } from '../lib/gestures.ts';
 
 type Handlers = {
   pageOverflows: boolean;
+  allowVerticalScroll?: boolean;
   getOffset: () => { x: number; y: number };
   onTap: (zone: TapZone) => void;
   onSwipe: (direction: 'prev' | 'next') => void;
   onPan: (offset: { x: number; y: number }) => void;
   onPinch: (ratio: number) => void;
   onPinchEnd: (ratio: number) => void;
+  onDoubleTap?: () => void;
 };
 
 export function useReaderGestures(
@@ -36,6 +38,9 @@ export function useReaderGestures(
     let mouseMoved = false;
     let swallowClick = false;
     let swallowTimer = 0;
+    let lastTapAt = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const armSwallow = () => {
       swallowClick = true;
@@ -50,6 +55,7 @@ export function useReaderGestures(
         const first = event.touches[0];
         const second = event.touches[1];
         if (!first || !second) return;
+        event.preventDefault();
         pinching = true;
         tracking = false;
         pinchStart = distance(first, second);
@@ -79,6 +85,10 @@ export function useReaderGestures(
       if (!touch) return;
       const dx = touch.clientX - startX;
       const dy = touch.clientY - startY;
+      if (handlersRef.current.allowVerticalScroll) {
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12) event.preventDefault();
+        return;
+      }
       if (handlersRef.current.pageOverflows && Math.hypot(dx, dy) > 12) {
         event.preventDefault();
         handlersRef.current.onPan({ x: origin.x + dx, y: origin.y + dy });
@@ -108,8 +118,20 @@ export function useReaderGestures(
         pointers: 1,
         pageOverflows: handlersRef.current.pageOverflows,
       });
-      if (gesture.type === 'tap') handlersRef.current.onTap(gesture.zone);
-      else if (gesture.type === 'swipe') handlersRef.current.onSwipe(gesture.direction);
+      if (gesture.type === 'tap') {
+        const now = Date.now();
+        const close =
+          now - lastTapAt < 320 && Math.hypot(touch.clientX - lastTapX, touch.clientY - lastTapY) < 28;
+        if (close && handlersRef.current.onDoubleTap) {
+          lastTapAt = 0;
+          handlersRef.current.onDoubleTap();
+        } else {
+          lastTapAt = now;
+          lastTapX = touch.clientX;
+          lastTapY = touch.clientY;
+          handlersRef.current.onTap(gesture.zone);
+        }
+      } else if (gesture.type === 'swipe') handlersRef.current.onSwipe(gesture.direction);
       armSwallow();
     };
 
@@ -165,7 +187,7 @@ export function useReaderGestures(
     const onTouchCancel = (event: TouchEvent) => finishTouch(event, true);
     const onContextMenu = (event: Event) => event.preventDefault();
 
-    element.addEventListener('touchstart', onTouchStart, { passive: true });
+    element.addEventListener('touchstart', onTouchStart, { passive: false });
     element.addEventListener('touchmove', onTouchMove, { passive: false });
     element.addEventListener('touchend', onTouchEnd);
     element.addEventListener('touchcancel', onTouchCancel);

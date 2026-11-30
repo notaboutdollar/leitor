@@ -12,6 +12,7 @@ type Options = {
   viewWidth: number;
   viewHeight: number;
   zoom: number;
+  layoutZoom?: number;
   padding: number;
   dpr: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -24,11 +25,13 @@ export function usePageRenderer({
   viewWidth,
   viewHeight,
   zoom,
+  layoutZoom = zoom,
   padding,
   dpr,
   canvasRef,
 }: Options): {
   fit: FittedPage | null;
+  layoutFit: FittedPage | null;
   status: 'loading' | 'ready' | 'error';
   retry: () => void;
 } {
@@ -53,6 +56,19 @@ export function usePageRenderer({
       padding,
     });
   }, [sizes, page, viewWidth, viewHeight, zoom, padding]);
+
+  const layoutFit = useMemo(() => {
+    const known = sizes[page];
+    if (!known || viewWidth < 2 || viewHeight < 2) return null;
+    return fitPage({
+      pageWidth: known.width,
+      pageHeight: known.height,
+      viewWidth,
+      viewHeight,
+      zoom: layoutZoom,
+      padding,
+    });
+  }, [sizes, page, viewWidth, viewHeight, layoutZoom, padding]);
 
   const bitmapKey = fit ? cacheKey(page, fit.cssWidth, fit.cssHeight, dpr) : null;
   const hasCache = bitmapKey ? cachedKeys.has(bitmapKey) : false;
@@ -189,7 +205,7 @@ export function usePageRenderer({
     setNonce((current) => current + 1);
   };
 
-  return { fit, status, retry };
+  return { fit, layoutFit, status, retry };
 }
 
 export function paintCanvas(dest: HTMLCanvasElement, src: HTMLCanvasElement) {

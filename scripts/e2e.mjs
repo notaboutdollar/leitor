@@ -30,19 +30,44 @@ try {
   const openBook = page.getByRole('button', { name: /Guia de leitura,/ });
   await openBook.waitFor();
   await openBook.click();
-  await waitForPaintedPage(page, 1);
+
+  await page.locator('.reader[data-mode="text"][data-page="1"]').waitFor();
+  await page.getByRole('heading', { name: 'O começo' }).waitFor();
+  await page.getByText('A leitura começa aqui.').waitFor();
+  const defaultSize = await fontSizeOf(page);
+  await openChrome(page);
+  await page.getByRole('button', { name: 'Aumentar texto' }).click();
+  await page.waitForFunction((previous) => {
+    const root = document.querySelector('.reader');
+    return Number(root?.getAttribute('data-font-size')) > previous;
+  }, defaultSize);
+  const largerSize = await fontSizeOf(page);
+  if (largerSize <= defaultSize) throw new Error('Font size did not increase in text mode');
+  await closeChrome(page);
+
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.reader[data-mode="text"][data-page="2"]').waitFor();
+  await page.getByText('Toque na direita para avançar.').waitFor();
+  const scrolled = await page.locator('.text-pane').evaluate((node) => node.scrollTop);
+  if (scrolled !== 0) throw new Error(`Text mode did not scroll to the top (scrollTop=${scrolled})`);
+
+  await openChrome(page);
+  await page.getByRole('button', { name: 'Página', exact: true }).click();
+  await page.locator('.reader[data-mode="page"]').waitFor();
+  await closeChrome(page);
+  await waitForPaintedPage(page, 2);
+
   const first = await canvasSignature(page);
   await page.keyboard.press('ArrowRight');
-  await waitForPaintedPage(page, 2);
+  await waitForPaintedPage(page, 3);
   const second = await canvasSignature(page);
   if (first === second) throw new Error('Page turn did not change the rendered page');
-  await page.keyboard.press('ArrowRight');
-  await waitForPaintedPage(page, 3);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /50% lido/ }).waitFor();
   await page.screenshot({ path: `${outDir}/library_mobile.png` });
 
   await page.getByRole('button', { name: /Guia de leitura,/ }).click();
+  await page.locator('.reader[data-mode="page"]').waitFor();
   await waitForPaintedPage(page, 3);
   await openChrome(page);
   await page.getByRole('button', { name: 'Claro' }).click();
@@ -57,8 +82,16 @@ try {
   await page.getByText('3 de 6', { exact: true }).waitFor();
   await page.screenshot({ path: `${outDir}/reader_dark_bar_mobile.png` });
 
+  const beforeZoom = await canvasPixelWidth(page);
   await page.getByRole('button', { name: 'Aumentar zoom' }).click();
   await page.getByText('125%').waitFor();
+  await page.waitForFunction((previous) => {
+    const canvas = document.querySelector('canvas');
+    return canvas && canvas.width > previous && canvas.dataset.painted === '3';
+  }, beforeZoom);
+  const afterZoom = await canvasPixelWidth(page);
+  if (afterZoom <= beforeZoom) throw new Error('Zoom did not re-render a larger bitmap');
+
   await page.getByRole('button', { name: 'Marcar esta página' }).click();
   await page.getByRole('button', { name: 'Remover marcador' }).waitFor();
   await page.getByRole('button', { name: 'Marcadores' }).click();
@@ -80,6 +113,14 @@ try {
   await browser.close();
 }
 
+async function fontSizeOf(page) {
+  return page.locator('.reader').evaluate((node) => Number(node.getAttribute('data-font-size')));
+}
+
+async function canvasPixelWidth(page) {
+  return page.locator('canvas').evaluate((node) => node.width);
+}
+
 async function openChrome(page) {
   await setChrome(page, 'open');
 }
@@ -90,8 +131,10 @@ async function closeChrome(page) {
 
 async function setChrome(page, state) {
   if ((await page.locator('.reader').getAttribute('data-chrome')) === state) return;
-  const box = await page.locator('.tap').boundingBox();
-  if (!box) throw new Error('Tap layer missing');
+  const mode = await page.locator('.reader').getAttribute('data-mode');
+  const target = mode === 'text' ? page.locator('.text-pane') : page.locator('.tap');
+  const box = await target.boundingBox();
+  if (!box) throw new Error('Tap surface missing');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.locator(`.reader[data-chrome="${state}"]`).waitFor();
 }
@@ -103,6 +146,7 @@ async function waitForPaintedPage(page, number) {
     const sheet = document.querySelector('.sheet');
     if (!root || !canvas || !sheet) return false;
     if (root.getAttribute('data-page') !== String(expected)) return false;
+    if (root.getAttribute('data-mode') !== 'page') return false;
     if (canvas.dataset.painted !== String(expected)) return false;
     if (sheet.getAttribute('data-hidden') === 'true') return false;
     if (canvas.width < 20 || canvas.height < 20) return false;
