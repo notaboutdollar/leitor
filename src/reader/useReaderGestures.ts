@@ -198,6 +198,7 @@ export function useReaderGestures(
       const dy = event.clientY - startY;
       if (Math.hypot(dx, dy) > 4) mouseMoved = true;
       if (handlersRef.current.pageOverflows && mouseMoved) {
+        element.classList.add('is-panning');
         handlersRef.current.onPan({ x: origin.x + dx, y: origin.y + dy });
       }
     };
@@ -205,6 +206,7 @@ export function useReaderGestures(
     const onPointerUp = (event: PointerEvent) => {
       if (!mouseDown || event.pointerType !== 'mouse') return;
       mouseDown = false;
+      element.classList.remove('is-panning');
       if (!mouseMoved) return;
       const gesture = classifyGesture({
         dx: event.clientX - startX,
@@ -234,6 +236,7 @@ export function useReaderGestures(
 
     return () => {
       window.clearTimeout(swallowTimer);
+      element.classList.remove('is-panning');
       element.removeEventListener('touchstart', onTouchStart);
       element.removeEventListener('touchmove', onTouchMove);
       element.removeEventListener('touchend', onTouchEnd);

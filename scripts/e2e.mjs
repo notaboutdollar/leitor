@@ -135,6 +135,7 @@ try {
   await testTextSwipe(browser);
   await testPinchZoom(browser);
   await testLayoutAndBookmarks(browser);
+  await testDesktopZoomPan(browser);
 
   console.log('e2e ok');
 } finally {
@@ -256,7 +257,7 @@ async function testPinchZoom(browser) {
   await page.screenshot({ path: join(shotsDir, 'zoom-after.png') });
 
   const midPage = await page.locator('.reader').getAttribute('data-page');
-  const box = await page.locator('.tap').boundingBox();
+  const box = await page.locator('.stage').boundingBox();
   if (!box) throw new Error('Tap surface missing');
   await page.mouse.move(box.x + box.width - 10, box.y + box.height * 0.6);
   await page.mouse.down();
@@ -271,6 +272,99 @@ async function testPinchZoom(browser) {
   await context.close();
 }
 
+
+
+async function testDesktopZoomPan(browser) {
+  const panShots = process.env.LEITOR_PAN_SHOTS ?? '/workspace/leitor-shots-v6';
+  mkdirSync(panShots, { recursive: true });
+  const sizes = [
+    { name: '1024', width: 1024, height: 762 },
+    { name: '1280', width: 1280, height: 800 },
+  ];
+
+  for (const size of sizes) {
+    const context = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(baseUrl);
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+    await page.locator('input[type="file"]').setInputFiles(introPath);
+    const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
+    await openBook.waitFor();
+    await openBook.click();
+    await page.locator('.reader[data-mode="text"]').waitFor();
+    await openChrome(page);
+    await page.getByRole('button', { name: 'Página', exact: true }).click();
+    await page.locator('.reader[data-mode="page"][data-chrome="open"]').waitFor();
+    await waitForPaintedPage(page, 1);
+
+    for (const label of ['125%', '150%', '175%']) {
+      await page.getByRole('button', { name: 'Aumentar zoom' }).click();
+      await page.getByText(label, { exact: true }).waitFor();
+    }
+    await page.locator('.reader[data-zoom="1.75"]').waitFor();
+    await waitForPaintedPage(page, 1);
+    await page.locator('.stage.is-pannable').waitFor();
+
+    const startOffset = await page.locator('.reader').getAttribute('data-offset-y');
+    const startPage = await page.locator('.reader').getAttribute('data-page');
+    await page.screenshot({ path: join(panShots, `zoom-scroll-before-${size.name}.png`) });
+
+    const box = await page.locator('.stage').boundingBox();
+    if (!box) throw new Error('Stage missing');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 480);
+    await page.waitForFunction((previous) => {
+      const y = Number(document.querySelector('.reader')?.getAttribute('data-offset-y'));
+      return Number.isFinite(y) && y < Number(previous);
+    }, startOffset, { timeout: 4000 });
+
+    let reached = false;
+    for (let step = 0; step < 24; step += 1) {
+      reached = await page.evaluate(() => {
+        const sheet = document.querySelector('.sheet')?.getBoundingClientRect();
+        const bar = document.querySelector('.bottombar')?.getBoundingClientRect();
+        if (!sheet || !bar) return false;
+        return sheet.bottom <= bar.top + 2;
+      });
+      if (reached) break;
+      await page.mouse.wheel(0, 900);
+    }
+    if (!reached) throw new Error(`Wheel could not reveal the page bottom at ${size.name}`);
+    if ((await page.locator('.reader').getAttribute('data-page')) !== startPage) {
+      throw new Error('Wheel should not turn the page');
+    }
+    await page.screenshot({ path: join(panShots, `zoom-scroll-after-${size.name}.png`) });
+
+    const atBottom = await page.locator('.reader').getAttribute('data-offset-y');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.75, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForFunction((previous) => {
+      const y = Number(document.querySelector('.reader')?.getAttribute('data-offset-y'));
+      return Number.isFinite(y) && y > Number(previous);
+    }, atBottom, { timeout: 4000 });
+
+    const zoomBefore = Number(await page.locator('.reader').getAttribute('data-zoom'));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up('Control');
+    await page.waitForFunction((previous) => {
+      return Number(document.querySelector('.reader')?.getAttribute('data-zoom')) > previous;
+    }, zoomBefore, { timeout: 4000 });
+
+    if (errors.length > 0) throw new Error(`Desktop pan ${size.name} errors:\n${errors.join('\n')}`);
+    await context.close();
+  }
+}
 
 async function testLayoutAndBookmarks(browser) {
   const sizes = [
@@ -592,7 +686,7 @@ async function dragVertical(page) {
 
 async function swipeSurface(page) {
   const mode = await page.locator('.reader').getAttribute('data-mode');
-  const target = mode === 'text' ? page.locator('.text-pane') : page.locator('.tap');
+  const target = mode === 'text' ? page.locator('.text-pane') : page.locator('.stage');
   const box = await target.boundingBox();
   if (!box) throw new Error('Swipe surface missing');
   return box;

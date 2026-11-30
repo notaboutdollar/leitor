@@ -185,6 +185,15 @@ describe('pan limits', () => {
     expect(clampOffset({ x: Number.NaN, y: 4 }, 200, 200, 100, 100)).toEqual({ x: 0, y: 4 });
     expect(pageOverflows(200, 100, 100, 100)).toBe(true);
     expect(pageOverflows(100, 100, 100, 100)).toBe(false);
+    // A zoomed page in an inset stage (bars visible) must be able to travel
+    // far enough for its edges to clear the bars. Using the full shell height
+    // would stop short and leave the bottom hidden.
+    const zoomed = 1000;
+    const stage = 500;
+    const shell = 700;
+    expect(clampOffset({ x: 0, y: -1000 }, 400, zoomed, 400, stage).y).toBe(-250);
+    expect(clampOffset({ x: 0, y: -1000 }, 400, zoomed, 400, shell).y).toBe(-150);
+    expect(pageOverflows(400, zoomed, 400, stage)).toBe(true);
   });
 });
 

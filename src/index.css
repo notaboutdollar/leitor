@@ -1226,6 +1226,15 @@ button:disabled {
   z-index: 1;
   display: grid;
   place-items: center;
+  touch-action: none;
+}
+
+.stage.is-pannable {
+  cursor: grab;
+}
+
+.stage.is-panning {
+  cursor: grabbing;
 }
 
 .reader.is-chrome .stage {

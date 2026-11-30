@@ -1,3 +1,5 @@
+import { clampOffset } from './reading.ts';
+
 export type Point = { x: number; y: number };
 
 export function midpoint(a: Point, b: Point): Point {
@@ -38,30 +40,10 @@ export function zoomAround(input: {
     x: input.focus.x - centerX - newScale * (nextX - newWidth / 2),
     y: input.focus.y - centerY - newScale * (nextY - newHeight / 2),
   };
-  return clampShift(offset, newWidth * newScale, newHeight * newScale, input.viewWidth, input.viewHeight);
+  return clampOffset(offset, newWidth * newScale, newHeight * newScale, input.viewWidth, input.viewHeight);
 }
 
 function safeScale(value: number): number {
   if (!Number.isFinite(value) || value === 0) return 1;
   return value;
-}
-
-function clampShift(
-  offset: Point,
-  cssWidth: number,
-  cssHeight: number,
-  viewWidth: number,
-  viewHeight: number,
-): Point {
-  const maxX = Math.abs(cssWidth - viewWidth) / 2;
-  const maxY = Math.abs(cssHeight - viewHeight) / 2;
-  return {
-    x: clampNumber(offset.x, -maxX, maxX),
-    y: clampNumber(offset.y, -maxY, maxY),
-  };
-}
-
-function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(max, Math.max(min, value));
 }

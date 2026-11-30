@@ -32,6 +32,7 @@ import { usePageRenderer } from '../reader/usePageRenderer.ts';
 import { usePageTurn } from '../reader/usePageTurn.ts';
 import { probeBookText, usePageText } from '../reader/usePageText.ts';
 import { useChromeInsets } from '../reader/useChromeInsets.ts';
+import { useStageWheel } from '../reader/useStageWheel.ts';
 import { reflowPage } from '../lib/reflow.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
@@ -59,7 +60,7 @@ export default function Reader({
   const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const spareCanvasRef = useRef<HTMLCanvasElement>(null);
-  const tapRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const textPaneRef = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
   const mounted = useRef(true);
@@ -274,9 +275,8 @@ export default function Reader({
   });
 
   const focusCenter = useCallback(() => {
-    const next = viewRef.current;
-    pinchFocusRef.current = { x: next.width / 2, y: next.height / 2 };
-  }, []);
+    pinchFocusRef.current = { x: viewRef.current.width / 2, y: Math.max(1, pageViewHeight) / 2 };
+  }, [pageViewHeight]);
 
   useLayoutEffect(() => {
     if (status !== 'ready' && status !== 'error') return;
@@ -296,7 +296,7 @@ export default function Reader({
     });
     const focus = pinchFocusRef.current.x || pinchFocusRef.current.y
       ? pinchFocusRef.current
-      : { x: view.width / 2, y: view.height / 2 };
+      : { x: view.width / 2, y: pageViewHeight / 2 };
     setOffset(
       zoomAround({
         oldWidth: layoutFit.cssWidth,
@@ -307,7 +307,7 @@ export default function Reader({
         newHeight: nextLayout.cssHeight,
         newScale: 1,
         viewWidth: view.width,
-        viewHeight: view.height,
+        viewHeight: pageViewHeight,
         focus,
       }),
     );
@@ -320,9 +320,11 @@ export default function Reader({
         layoutFit.cssWidth * gestureScale,
         layoutFit.cssHeight * gestureScale,
         view.width,
-        view.height,
+        pageViewHeight,
       )
     : false;
+  const zoomed = zoom > 1 || targetZoom > 1 || gestureScale > 1;
+  const canPan = overflows || zoomed;
 
   const text = usePageText(ready ? doc : null, page, mode === 'text');
   usePageTurn(sheetRef, page, mode === 'page' && status === 'ready');
@@ -408,10 +410,12 @@ export default function Reader({
     }
   };
 
+  const stageView = { width: view.width, height: pageViewHeight };
+
   useReaderGestures(
-    mode === 'text' ? textPaneRef : tapRef,
+    mode === 'text' ? textPaneRef : stageRef,
     {
-      pageOverflows: mode === 'page' && overflows,
+      pageOverflows: mode === 'page' && canPan,
       allowVerticalScroll: mode === 'text',
       getOffset: () => offsetRef.current,
       onTap: (zone) => {
@@ -428,7 +432,7 @@ export default function Reader({
             layoutFit.cssWidth * gestureScaleRef.current,
             layoutFit.cssHeight * gestureScaleRef.current,
             view.width,
-            view.height,
+            pageViewHeight,
           ),
         );
       },
@@ -444,11 +448,11 @@ export default function Reader({
       },
       onPinch: (ratio, focus) => {
         if (mode !== 'page' || !layoutFit) return;
-        applyPinch(layoutFit, ratio, focus, view, false);
+        applyPinch(layoutFit, ratio, focus, stageView, false);
       },
       onPinchEnd: (ratio, focus) => {
         if (mode !== 'page' || !layoutFit) return;
-        applyPinch(layoutFit, ratio, focus, view, true);
+        applyPinch(layoutFit, ratio, focus, stageView, true);
       },
       onDoubleTap: () => {
         if (mode !== 'page') return;
@@ -461,6 +465,32 @@ export default function Reader({
       },
     },
     ready && !error,
+  );
+
+  useStageWheel(
+    stageRef,
+    {
+      canPan: mode === 'page' && canPan,
+      onPan: (delta) => {
+        if (!layoutFit || mode !== 'page') return;
+        const current = offsetRef.current;
+        setOffset(
+          clampOffset(
+            { x: current.x + delta.x, y: current.y + delta.y },
+            layoutFit.cssWidth * gestureScaleRef.current,
+            layoutFit.cssHeight * gestureScaleRef.current,
+            view.width,
+            pageViewHeight,
+          ),
+        );
+      },
+      onZoom: (factor, focus) => {
+        if (mode !== 'page' || !layoutFit) return;
+        pinchFocusRef.current = focus;
+        setTargetZoom((current) => clampZoom(current * factor));
+      },
+    },
+    ready && !error && mode === 'page',
   );
 
   useEffect(() => {
@@ -484,10 +514,31 @@ export default function Reader({
         return;
       }
       if (typing || !ready) return;
-      if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'PageDown') {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (modeRef.current === 'page' && zoomRef.current > 1) {
+          event.preventDefault();
+          const layout = layoutFit;
+          if (!layout) return;
+          const step = Math.max(48, pageViewHeight * 0.12);
+          const current = offsetRef.current;
+          const deltaY = event.key === 'ArrowUp' ? step : -step;
+          setOffset(
+            clampOffset(
+              { x: current.x, y: current.y + deltaY },
+              layout.cssWidth * gestureScaleRef.current,
+              layout.cssHeight * gestureScaleRef.current,
+              view.width,
+              pageViewHeight,
+            ),
+          );
+          return;
+        }
+        event.preventDefault();
+        turn(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
         event.preventDefault();
         turn(1);
-      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
+      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
         event.preventDefault();
         turn(-1);
       } else if (event.key === 'Home') {
@@ -529,7 +580,7 @@ export default function Reader({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [marksOpen, onBack, ready, turn, pageCount, focusCenter]);
+  }, [marksOpen, onBack, ready, turn, pageCount, focusCenter, layoutFit, pageViewHeight, view.width]);
 
   useEffect(() => {
     if (!toast) return;
@@ -577,6 +628,8 @@ export default function Reader({
       data-spacing={spacing}
       data-fullscreen={fullscreen ? 'on' : 'off'}
       data-zoom={zoom}
+      data-offset-x={Math.round(offset.x)}
+      data-offset-y={Math.round(offset.y)}
       data-chrome-top={Math.round(chromeTop)}
       data-chrome-bottom={Math.round(chromeBottom)}
       style={
@@ -613,7 +666,11 @@ export default function Reader({
       )}
       {open && mode === 'page' && (
         <>
-          <div className="stage">
+          <div
+            ref={stageRef}
+            className={canPan ? 'stage is-pannable' : 'stage'}
+            data-pannable={canPan ? 'true' : 'false'}
+          >
             <div
               ref={sheetRef}
               className="sheet"
@@ -635,7 +692,6 @@ export default function Reader({
               <p className="page-wait">Carregando página…</p>
             )}
           </div>
-          <div ref={tapRef} className="tap" aria-hidden="true" />
           {status === 'error' && (
             <div className="page-error">
               <p>Não foi possível mostrar esta página.</p>
