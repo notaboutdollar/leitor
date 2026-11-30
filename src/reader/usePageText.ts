@@ -3,6 +3,26 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { getPageTextItems } from '../lib/pdf.ts';
 import { pageHasText, reflowPage, stitchBrokenEnd, type FlowBlock } from '../lib/reflow.ts';
 
+const textCache = new WeakMap<PDFDocumentProxy, Map<number, FlowBlock[]>>();
+
+function cachedBlocks(pdf: PDFDocumentProxy, page: number): FlowBlock[] | null {
+  return textCache.get(pdf)?.get(page) ?? null;
+}
+
+function rememberBlocks(pdf: PDFDocumentProxy, page: number, blocks: FlowBlock[]) {
+  let pages = textCache.get(pdf);
+  if (!pages) {
+    pages = new Map();
+    textCache.set(pdf, pages);
+  }
+  pages.set(page, blocks);
+  while (pages.size > 6) {
+    const first = pages.keys().next().value;
+    if (first === undefined) break;
+    pages.delete(first);
+  }
+}
+
 export function usePageText(
   pdf: PDFDocumentProxy | null,
   page: number,
@@ -20,8 +40,9 @@ export function usePageText(
 
   if (tracked.pdf !== pdf || tracked.page !== page || tracked.enabled !== enabled) {
     setTracked({ pdf, page, enabled });
-    setBlocks([]);
-    setStatus(enabled && pdf ? 'loading' : 'idle');
+    const hit = pdf && enabled ? cachedBlocks(pdf, page) : null;
+    setBlocks(hit ?? []);
+    setStatus(enabled && pdf ? (hit ? 'ready' : 'loading') : 'idle');
   }
 
   useEffect(() => {
@@ -39,6 +60,7 @@ export function usePageText(
           if (abort.signal.aborted) return;
           next = stitchBrokenEnd(next, following);
         }
+        rememberBlocks(doc, target, next);
         setBlocks(next);
         setStatus('ready');
       } catch {

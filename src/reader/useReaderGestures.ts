@@ -1,15 +1,23 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { classifyGesture, type TapZone } from '../lib/gestures.ts';
+import type { CurlDirection } from '../lib/pageCurl.ts';
+
+type Point = { x: number; y: number };
 
 type Handlers = {
   pageOverflows: boolean;
   allowVerticalScroll?: boolean;
-  getOffset: () => { x: number; y: number };
+  allowPageTurn?: boolean;
+  getOffset: () => Point;
   onTap: (zone: TapZone) => void;
   onSwipe: (direction: 'prev' | 'next') => void;
-  onPan: (offset: { x: number; y: number }) => void;
-  onPinch: (ratio: number) => void;
-  onPinchEnd: (ratio: number) => void;
+  onPan: (offset: Point) => void;
+  onPinchStart?: (focus: Point) => void;
+  onPinch: (ratio: number, focus: Point) => void;
+  onPinchEnd: (ratio: number, focus: Point) => void;
+  onTurnDrag?: (direction: CurlDirection, point: Point) => void;
+  onTurnEnd?: () => void;
+  onTurnCancel?: () => void;
   onDoubleTap?: () => void;
 };
 
@@ -29,8 +37,11 @@ export function useReaderGestures(
 
     let tracking = false;
     let pinching = false;
+    let turning = false;
+    let turnDirection: CurlDirection | null = null;
     let pinchStart = 0;
     let lastRatio = 1;
+    let lastFocus: Point = { x: 0, y: 0 };
     let startX = 0;
     let startY = 0;
     let origin = { x: 0, y: 0 };
@@ -50,21 +61,42 @@ export function useReaderGestures(
       }, 500);
     };
 
+    const focusOf = (first: Touch, second: Touch): Point => {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: (first.clientX + second.clientX) / 2 - rect.left,
+        y: (first.clientY + second.clientY) / 2 - rect.top,
+      };
+    };
+
+    const beginPinch = (first: Touch, second: Touch) => {
+      if (turning) {
+        handlersRef.current.onTurnCancel?.();
+        turning = false;
+        turnDirection = null;
+      }
+      pinching = true;
+      tracking = false;
+      pinchStart = distance(first, second);
+      lastRatio = 1;
+      lastFocus = focusOf(first, second);
+      handlersRef.current.onPinchStart?.(lastFocus);
+    };
+
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length >= 2) {
         const first = event.touches[0];
         const second = event.touches[1];
         if (!first || !second) return;
         event.preventDefault();
-        pinching = true;
-        tracking = false;
-        pinchStart = distance(first, second);
-        lastRatio = 1;
+        beginPinch(first, second);
         return;
       }
       const touch = event.touches[0];
       if (!touch || pinching) return;
       tracking = true;
+      turning = false;
+      turnDirection = null;
       startX = touch.clientX;
       startY = touch.clientY;
       origin = handlersRef.current.getOffset();
@@ -76,8 +108,10 @@ export function useReaderGestures(
         const second = event.touches[1];
         if (!first || !second) return;
         event.preventDefault();
+        if (!pinching) beginPinch(first, second);
         lastRatio = distance(first, second) / pinchStart;
-        handlersRef.current.onPinch(lastRatio);
+        lastFocus = focusOf(first, second);
+        handlersRef.current.onPinch(lastRatio, lastFocus);
         return;
       }
       if (!tracking || event.touches.length !== 1) return;
@@ -85,16 +119,35 @@ export function useReaderGestures(
       if (!touch) return;
       const dx = touch.clientX - startX;
       const dy = touch.clientY - startY;
-      if (handlersRef.current.allowVerticalScroll) {
-        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12) event.preventDefault();
-        return;
-      }
-      if (handlersRef.current.pageOverflows && Math.hypot(dx, dy) > 12) {
+      const handlers = handlersRef.current;
+      const horizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12;
+      const edgePull = Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15;
+
+      if (turning && handlers.onTurnDrag && turnDirection) {
         event.preventDefault();
-        handlersRef.current.onPan({ x: origin.x + dx, y: origin.y + dy });
+        handlers.onTurnDrag(turnDirection, { x: touch.clientX, y: touch.clientY });
         return;
       }
-      event.preventDefault();
+
+      if (handlers.allowPageTurn && handlers.onTurnDrag && (horizontal || edgePull)) {
+        event.preventDefault();
+        turning = true;
+        turnDirection = dx < 0 ? 'next' : 'prev';
+        handlers.onTurnDrag(turnDirection, { x: touch.clientX, y: touch.clientY });
+        return;
+      }
+
+      if (handlers.allowVerticalScroll) {
+        if (horizontal) event.preventDefault();
+        return;
+      }
+
+      if (handlers.pageOverflows && Math.hypot(dx, dy) > 12) {
+        event.preventDefault();
+        handlers.onPan({ x: origin.x + dx, y: origin.y + dy });
+      } else {
+        event.preventDefault();
+      }
     };
 
     const finishTouch = (event: TouchEvent, cancelled: boolean) => {
@@ -102,13 +155,23 @@ export function useReaderGestures(
         pinching = false;
         pinchStart = 0;
         tracking = false;
-        handlersRef.current.onPinchEnd(lastRatio);
+        turning = false;
+        turnDirection = null;
+        handlersRef.current.onPinchEnd(lastRatio, lastFocus);
         armSwallow();
         return;
       }
       if (!tracking || event.touches.length > 0) return;
       tracking = false;
       const touch = event.changedTouches[0];
+      if (turning) {
+        turning = false;
+        turnDirection = null;
+        if (cancelled) handlersRef.current.onTurnCancel?.();
+        else handlersRef.current.onTurnEnd?.();
+        armSwallow();
+        return;
+      }
       if (!touch || cancelled) return;
       const rect = element.getBoundingClientRect();
       const gesture = classifyGesture({
@@ -157,6 +220,8 @@ export function useReaderGestures(
       if (event.pointerType !== 'mouse' || event.button !== 0) return;
       mouseDown = true;
       mouseMoved = false;
+      turning = false;
+      turnDirection = null;
       startX = event.clientX;
       startY = event.clientY;
       origin = handlersRef.current.getOffset();
@@ -172,14 +237,33 @@ export function useReaderGestures(
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       if (Math.hypot(dx, dy) > 4) mouseMoved = true;
-      if (handlersRef.current.pageOverflows && mouseMoved) {
-        handlersRef.current.onPan({ x: origin.x + dx, y: origin.y + dy });
+      const handlers = handlersRef.current;
+      const horizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12;
+      if (turning && handlers.onTurnDrag && turnDirection) {
+        handlers.onTurnDrag(turnDirection, { x: event.clientX, y: event.clientY });
+        return;
+      }
+      if (handlers.allowPageTurn && handlers.onTurnDrag && mouseMoved && horizontal) {
+        turning = true;
+        turnDirection = dx < 0 ? 'next' : 'prev';
+        handlers.onTurnDrag(turnDirection, { x: event.clientX, y: event.clientY });
+        return;
+      }
+      if (handlers.pageOverflows && mouseMoved) {
+        handlers.onPan({ x: origin.x + dx, y: origin.y + dy });
       }
     };
 
     const onPointerUp = (event: PointerEvent) => {
       if (!mouseDown || event.pointerType !== 'mouse') return;
       mouseDown = false;
+      if (turning) {
+        turning = false;
+        turnDirection = null;
+        handlersRef.current.onTurnEnd?.();
+        armSwallow();
+        return;
+      }
       if (mouseMoved) armSwallow();
     };
 

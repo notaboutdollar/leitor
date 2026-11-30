@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ReaderChrome } from './ReaderChrome.tsx';
+import { TextFlow } from './TextFlow.tsx';
 import { IconBack, IconBookOpen } from './Icons.tsx';
 import { loadPdf, releasePdf } from '../lib/pdf.ts';
 import type { BookMeta, Library } from '../lib/libraryStore.ts';
@@ -16,12 +17,15 @@ import {
   clampOffset,
   clampPage,
   clampZoom,
+  fitPage,
   pageOverflows,
   stepZoom,
   type ThemeName,
 } from '../lib/reading.ts';
-import { usePageRenderer } from '../reader/usePageRenderer.ts';
-import { usePageTurn } from '../reader/usePageTurn.ts';
+import { zoomAround } from '../lib/zoomFocus.ts';
+import type { CurlDirection } from '../lib/pageCurl.ts';
+import { paintCanvas, usePageRenderer } from '../reader/usePageRenderer.ts';
+import { usePageCurl } from '../reader/usePageCurl.ts';
 import { probeBookText, usePageText } from '../reader/usePageText.ts';
 import { useReaderGestures } from '../reader/useReaderGestures.ts';
 
@@ -48,6 +52,8 @@ export default function Reader({
   const shellRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const spareCanvasRef = useRef<HTMLCanvasElement>(null);
+  const underCanvasRef = useRef<HTMLCanvasElement>(null);
   const tapRef = useRef<HTMLDivElement>(null);
   const textPaneRef = useRef<HTMLDivElement>(null);
   const queue = useRef(Promise.resolve());
@@ -81,12 +87,23 @@ export default function Reader({
   const zoomRef = useRef(zoom);
   const offsetRef = useRef(offset);
   const modeRef = useRef(mode);
+  const gestureScaleRef = useRef(gestureScale);
+  const viewRef = useRef(view);
+  const pinchFocusRef = useRef({ x: 0, y: 0 });
+  const pinchOriginRef = useRef<{
+    width: number;
+    height: number;
+    scale: number;
+    offset: { x: number; y: number };
+  } | null>(null);
 
   useEffect(() => {
     pageRef.current = page;
     zoomRef.current = zoom;
     offsetRef.current = offset;
     modeRef.current = mode;
+    gestureScaleRef.current = gestureScale;
+    viewRef.current = view;
   });
 
   if (offsetPage !== page) {
@@ -217,11 +234,49 @@ export default function Reader({
     });
   }, [ready, zoom, bookId, library, onBook, enqueue]);
 
+  const pageCount = book?.pageCount ?? initial?.pageCount ?? 1;
+  const peekPage = page > 1 && page === pageCount ? page - 1 : Math.min(pageCount, page + 1);
+  const layoutFitRef = useRef<{ cssWidth: number; cssHeight: number } | null>(null);
   const padding = view.width >= 900 ? 56 : 14;
-  const { layoutFit, status, retry } = usePageRenderer({
+
+  const getCurlSize = useCallback(() => {
+    if (modeRef.current === 'page' && layoutFitRef.current) {
+      return { width: layoutFitRef.current.cssWidth, height: layoutFitRef.current.cssHeight };
+    }
+    const rect = shellRef.current?.getBoundingClientRect();
+    return {
+      width: rect?.width || viewRef.current.width,
+      height: rect?.height || viewRef.current.height,
+    };
+  }, []);
+
+  const commitTurn = useCallback(
+    (direction: CurlDirection) => {
+      const next = clampPage(pageRef.current + (direction === 'next' ? 1 : -1), pageCount);
+      const under = underCanvasRef.current;
+      const shown = sheetRef.current?.querySelector('canvas.page-canvas.is-shown');
+      if (under && shown instanceof HTMLCanvasElement && under.width > 0 && under.dataset.painted === String(next)) {
+        paintCanvas(shown, under);
+        shown.dataset.painted = String(next);
+      }
+      setPage(next);
+    },
+    [pageCount],
+  );
+
+  const curl = usePageCurl({
+    page,
+    pageCount,
+    enabled: ready && !error,
+    getSize: getCurlSize,
+    onCommit: commitTurn,
+  });
+
+  const underPage = curl.active === 'prev' ? page - 1 : peekPage;
+  const { layoutFit, pageSize, status, retry } = usePageRenderer({
     pdf: ready && mode === 'page' ? doc : null,
     page,
-    pageCount: book?.pageCount ?? 1,
+    pageCount,
     viewWidth: view.width,
     viewHeight: view.height,
     zoom: targetZoom,
@@ -229,27 +284,72 @@ export default function Reader({
     padding,
     dpr,
     canvasRef,
+    spareCanvasRef,
+    underCanvasRef,
+    underPage: ready && mode === 'page' ? underPage : null,
   });
 
-  useEffect(() => {
+  const focusCenter = useCallback(() => {
+    const next = viewRef.current;
+    pinchFocusRef.current = { x: next.width / 2, y: next.height / 2 };
+  }, []);
+
+  useLayoutEffect(() => {
     if (status !== 'ready' && status !== 'error') return;
     if (targetZoom === zoom) return;
+    if (!layoutFit || !pageSize) {
+      setZoom(targetZoom);
+      setGestureScale(1);
+      return;
+    }
+    const nextLayout = fitPage({
+      pageWidth: pageSize.width,
+      pageHeight: pageSize.height,
+      viewWidth: view.width,
+      viewHeight: view.height,
+      zoom: targetZoom,
+      padding,
+    });
+    const focus = pinchFocusRef.current.x || pinchFocusRef.current.y
+      ? pinchFocusRef.current
+      : { x: view.width / 2, y: view.height / 2 };
+    setOffset(
+      zoomAround({
+        oldWidth: layoutFit.cssWidth,
+        oldHeight: layoutFit.cssHeight,
+        oldScale: gestureScaleRef.current,
+        oldOffset: offsetRef.current,
+        newWidth: nextLayout.cssWidth,
+        newHeight: nextLayout.cssHeight,
+        newScale: 1,
+        viewWidth: view.width,
+        viewHeight: view.height,
+        focus,
+      }),
+    );
     setZoom(targetZoom);
     setGestureScale(1);
-    setOffset((current) =>
-      layoutFit
-        ? clampOffset(current, layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height)
-        : { x: 0, y: 0 },
-    );
-  }, [status, targetZoom, zoom, layoutFit, view.width, view.height]);
+  }, [status, targetZoom, zoom, layoutFit, pageSize, view.width, view.height, padding]);
 
-  usePageTurn(sheetRef, page, mode === 'page' && status === 'ready');
+  useLayoutEffect(() => {
+    layoutFitRef.current = layoutFit;
+  }, [layoutFit]);
 
   const overflows = layoutFit
-    ? pageOverflows(layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height)
+    ? pageOverflows(
+        layoutFit.cssWidth * gestureScale,
+        layoutFit.cssHeight * gestureScale,
+        view.width,
+        view.height,
+      )
     : false;
 
   const text = usePageText(ready ? doc : null, page, mode === 'text');
+  const peekText = usePageText(
+    ready && mode === 'text' && underPage !== page && underPage >= 1 ? doc : null,
+    underPage,
+    mode === 'text' && underPage !== page,
+  );
 
   useEffect(() => {
     if (mode !== 'text') return;
@@ -264,17 +364,21 @@ export default function Reader({
 
   const turn = useCallback(
     (delta: number) => {
-      setPage((current) => clampPage(current + delta, book?.pageCount ?? 1));
+      if (curl.isBusy()) return;
+      if (delta === 1) curl.play('next');
+      else if (delta === -1) curl.play('prev');
+      else setPage((current) => clampPage(current + delta, pageCount));
     },
-    [book?.pageCount],
+    [curl, pageCount],
   );
 
   const toggleChrome = useCallback(() => {
+    if (curl.isBusy()) return;
     setChrome((open) => {
       if (open) setMarksOpen(false);
       return !open;
     });
-  }, []);
+  }, [curl]);
 
   const changeMode = useCallback((next: ViewMode) => {
     setMode(next);
@@ -287,11 +391,58 @@ export default function Reader({
     void requestToggleFullscreen();
   }, []);
 
+  const applyPinch = (
+    layout: { cssWidth: number; cssHeight: number },
+    ratio: number,
+    focus: { x: number; y: number },
+    viewport: { width: number; height: number },
+    ended: boolean,
+  ) => {
+    pinchFocusRef.current = focus;
+    const origin = pinchOriginRef.current ?? {
+      width: layout.cssWidth,
+      height: layout.cssHeight,
+      scale: 1,
+      offset: { x: 0, y: 0 },
+    };
+    const next = clampZoom(zoomRef.current * ratio);
+    const nextScale = zoomRef.current === 0 ? 1 : next / zoomRef.current;
+    const nextOffset = zoomAround({
+      oldWidth: origin.width,
+      oldHeight: origin.height,
+      oldScale: origin.scale,
+      oldOffset: origin.offset,
+      newWidth: layout.cssWidth,
+      newHeight: layout.cssHeight,
+      newScale: nextScale,
+      viewWidth: viewport.width,
+      viewHeight: viewport.height,
+      focus,
+    });
+    offsetRef.current = nextOffset;
+    gestureScaleRef.current = nextScale;
+    setOffset(nextOffset);
+    if (ended && next === zoomRef.current) {
+      gestureScaleRef.current = 1;
+      pinchOriginRef.current = null;
+      setGestureScale(1);
+      return;
+    }
+    setGestureScale(nextScale);
+    if (ended) {
+      pinchOriginRef.current = null;
+      setTargetZoom(next);
+    }
+  };
+
+  const allowPageTurn = mode === 'text' || (mode === 'page' && zoom <= 1 && gestureScale <= 1.001);
+
   useReaderGestures(
     mode === 'text' ? textPaneRef : tapRef,
     {
       pageOverflows: mode === 'page' && overflows,
       allowVerticalScroll: mode === 'text',
+      allowPageTurn,
       getOffset: () => offsetRef.current,
       onTap: (zone) => {
         if (zone === 'prev') turn(-1);
@@ -301,26 +452,43 @@ export default function Reader({
       onSwipe: (direction) => turn(direction === 'next' ? 1 : -1),
       onPan: (next) => {
         if (!layoutFit || mode !== 'page') return;
-        setOffset(clampOffset(next, layoutFit.cssWidth, layoutFit.cssHeight, view.width, view.height));
+        setOffset(
+          clampOffset(
+            next,
+            layoutFit.cssWidth * gestureScaleRef.current,
+            layoutFit.cssHeight * gestureScaleRef.current,
+            view.width,
+            view.height,
+          ),
+        );
       },
-      onPinch: (ratio) => {
-        if (mode !== 'page') return;
-        const next = clampZoom(zoomRef.current * ratio);
-        setGestureScale(zoomRef.current === 0 ? 1 : next / zoomRef.current);
+      onPinchStart: (focus) => {
+        if (mode !== 'page' || !layoutFit) return;
+        pinchFocusRef.current = focus;
+        pinchOriginRef.current = {
+          width: layoutFit.cssWidth,
+          height: layoutFit.cssHeight,
+          scale: gestureScaleRef.current,
+          offset: { ...offsetRef.current },
+        };
       },
-      onPinchEnd: (ratio) => {
-        if (mode !== 'page') return;
-        const next = clampZoom(zoomRef.current * ratio);
-        if (next === zoomRef.current) {
-          setGestureScale(1);
-          return;
-        }
-        setGestureScale(zoomRef.current === 0 ? 1 : next / zoomRef.current);
-        setTargetZoom(next);
+      onPinch: (ratio, focus) => {
+        if (mode !== 'page' || !layoutFit) return;
+        applyPinch(layoutFit, ratio, focus, view, false);
       },
+      onPinchEnd: (ratio, focus) => {
+        if (mode !== 'page' || !layoutFit) return;
+        applyPinch(layoutFit, ratio, focus, view, true);
+      },
+      onTurnDrag: (direction, point) => {
+        curl.dragTo(point.x, point.y, direction);
+      },
+      onTurnEnd: () => curl.release(),
+      onTurnCancel: () => curl.reset(),
       onDoubleTap: () => {
         if (mode !== 'page') return;
         if (zoomRef.current <= 1 && targetZoom <= 1) return;
+        focusCenter();
         setTargetZoom(1);
         setOffset({ x: 0, y: 0 });
         setChrome(false);
@@ -362,7 +530,7 @@ export default function Reader({
         setPage(1);
       } else if (event.key === 'End') {
         event.preventDefault();
-        setPage(book?.pageCount ?? 1);
+        setPage(pageCount);
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         if (modeRef.current === 'text') {
@@ -372,6 +540,7 @@ export default function Reader({
             return next;
           });
         } else {
+          focusCenter();
           setTargetZoom((current) => stepZoom(current, 'in'));
         }
       } else if (event.key === '-' || event.key === '_') {
@@ -383,6 +552,7 @@ export default function Reader({
             return next;
           });
         } else {
+          focusCenter();
           setTargetZoom((current) => stepZoom(current, 'out'));
         }
       } else if (event.key === ' ' && !(target instanceof HTMLButtonElement)) {
@@ -392,7 +562,7 @@ export default function Reader({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [marksOpen, onBack, ready, turn, book?.pageCount]);
+  }, [marksOpen, onBack, ready, turn, pageCount, focusCenter]);
 
   function toggleBookmark() {
     const target = pageRef.current;
@@ -405,7 +575,6 @@ export default function Reader({
   }
 
   const title = book?.title ?? initial?.title ?? 'Leitor';
-  const pageCount = book?.pageCount ?? initial?.pageCount ?? 1;
   const sheetHidden = status !== 'ready';
   const open = !error && ready && modeReady;
 
@@ -421,6 +590,8 @@ export default function Reader({
       data-font-size={fontSize}
       data-spacing={spacing}
       data-fullscreen={fullscreen ? 'on' : 'off'}
+      data-zoom={zoom}
+      data-curl={curl.active ?? undefined}
       style={{ '--text-size': `${fontSize}px` } as CSSProperties}
     >
       <p className="sr-only" aria-live="polite">
@@ -459,12 +630,25 @@ export default function Reader({
                   ? {
                       width: layoutFit.cssWidth,
                       height: layoutFit.cssHeight,
-                      transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${gestureScale})`,
+                      transform: `translate3d(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px), 0) scale(${gestureScale})`,
                     }
                   : undefined
               }
             >
-              <canvas ref={canvasRef} className="page-canvas" aria-hidden="true" />
+              <div ref={curl.rootRef} className="turn">
+                <div className="turn-under">
+                  <canvas ref={underCanvasRef} className="page-canvas" aria-hidden="true" />
+                </div>
+                <div className="turn-under-shadow" />
+                <div className="turn-over">
+                  <canvas ref={canvasRef} className="page-canvas is-shown" aria-hidden="true" />
+                  <canvas ref={spareCanvasRef} className="page-canvas" aria-hidden="true" />
+                </div>
+                <div className="turn-fold-shadow" />
+                <div className="turn-flap">
+                  <div className="turn-verso" />
+                </div>
+              </div>
             </div>
             {waitingPage === page && status !== 'ready' && status !== 'error' && (
               <p className="page-wait">Carregando página…</p>
@@ -482,39 +666,33 @@ export default function Reader({
         </>
       )}
       {open && mode === 'text' && (
-        <div ref={textPaneRef} className="text-pane" data-spacing={spacing}>
-          <div className="text-flow" lang="pt-BR">
-            {text.status === 'error' && (
-              <div className="text-empty">
-                <p>Não foi possível ler o texto desta página.</p>
-                <button type="button" className="btn btn-accent" onClick={text.retry}>
-                  Tentar de novo
-                </button>
-              </div>
-            )}
-            {text.status === 'ready' && !text.hasText && (
-              <div className="text-empty">
-                <p>
-                  Esta página não tem texto que o Leitor consiga extrair. Pode ser uma imagem
-                  digitalizada.
-                </p>
-                <button type="button" className="btn btn-accent" onClick={() => changeMode('page')}>
-                  Ver como página
-                </button>
-              </div>
-            )}
-            {text.status === 'ready' &&
-              text.hasText &&
-              text.blocks.map((block, index) =>
-                block.type === 'heading' ? (
-                  <h2 key={`${page}-${index}`}>{block.text}</h2>
-                ) : (
-                  <p key={`${page}-${index}`}>{block.text}</p>
-                ),
-              )}
-            {(text.status === 'loading' || text.status === 'idle') && (
-              <p className="text-wait">Lendo o texto da página…</p>
-            )}
+        <div ref={curl.rootRef} className="turn turn-text">
+          <div className="turn-under">
+            <div className="text-pane is-under" data-spacing={spacing}>
+              <TextFlow
+                page={underPage}
+                status={peekText.status}
+                hasText={peekText.hasText}
+                blocks={peekText.blocks}
+              />
+            </div>
+          </div>
+          <div className="turn-under-shadow" />
+          <div className="turn-over">
+            <div ref={textPaneRef} className="text-pane" data-spacing={spacing}>
+              <TextFlow
+                page={page}
+                status={text.status}
+                hasText={text.hasText}
+                blocks={text.blocks}
+                onRetry={text.retry}
+                onPageFallback={() => changeMode('page')}
+              />
+            </div>
+          </div>
+          <div className="turn-fold-shadow" />
+          <div className="turn-flap">
+            <div className="turn-verso" />
           </div>
         </div>
       )}
@@ -536,7 +714,10 @@ export default function Reader({
           fullscreen={fullscreen}
           onBack={onBack}
           onTheme={onTheme}
-          onZoom={(direction) => setTargetZoom((current) => stepZoom(current, direction))}
+          onZoom={(direction) => {
+            focusCenter();
+            setTargetZoom((current) => stepZoom(current, direction));
+          }}
           onPage={(next) => setPage(clampPage(next, pageCount))}
           onToggleBookmark={toggleBookmark}
           onToggleMarks={() => setMarksOpen((openMarks) => !openMarks)}

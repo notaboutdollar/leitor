@@ -16,6 +16,9 @@ type Options = {
   padding: number;
   dpr: number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  spareCanvasRef?: RefObject<HTMLCanvasElement | null>;
+  underCanvasRef?: RefObject<HTMLCanvasElement | null>;
+  underPage?: number | null;
 };
 
 export function usePageRenderer({
@@ -29,14 +32,19 @@ export function usePageRenderer({
   padding,
   dpr,
   canvasRef,
+  spareCanvasRef,
+  underCanvasRef,
+  underPage = null,
 }: Options): {
   fit: FittedPage | null;
   layoutFit: FittedPage | null;
+  pageSize: PageSize | null;
   status: 'loading' | 'ready' | 'error';
   retry: () => void;
 } {
   const cacheRef = useRef(new Map<string, HTMLCanvasElement>());
   const sizesRef = useRef(new Map<number, PageSize>());
+  const shownRef = useRef<HTMLCanvasElement | null>(null);
   const [sizes, setSizes] = useState<Record<number, PageSize>>({});
   const [cachedKeys, setCachedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -78,6 +86,7 @@ export function usePageRenderer({
     setSizes({});
     setCachedKeys(new Set());
     setStatus('loading');
+    shownRef.current = null;
   }
 
   if (trackedPage !== page) {
@@ -85,19 +94,41 @@ export function usePageRenderer({
     if (!hasCache) setStatus('loading');
   }
 
+  const paintVisible = (src: HTMLCanvasElement, pageNumber: number) => {
+    const visible = shownRef.current ?? canvasRef.current;
+    const spare = spareCanvasRef?.current && spareCanvasRef.current !== visible ? spareCanvasRef.current : null;
+    const needsResize = !visible || visible.width !== src.width || visible.height !== src.height;
+    if (needsResize && spare) {
+      paintCanvas(spare, src);
+      spare.dataset.painted = String(pageNumber);
+      spare.classList.add('is-shown');
+      if (visible && visible !== spare) visible.classList.remove('is-shown');
+      shownRef.current = spare;
+      return;
+    }
+    if (visible) {
+      paintCanvas(visible, src);
+      visible.dataset.painted = String(pageNumber);
+      visible.classList.add('is-shown');
+      shownRef.current = visible;
+    }
+  };
+
   useLayoutEffect(() => {
     cacheRef.current.clear();
     sizesRef.current.clear();
-  }, [pdf]);
+    shownRef.current = canvasRef.current;
+    canvasRef.current?.classList.add('is-shown');
+    spareCanvasRef?.current?.classList.remove('is-shown');
+  }, [pdf, canvasRef, spareCanvasRef]);
 
   useLayoutEffect(() => {
-    if (!bitmapKey || !canvasRef.current) return;
+    if (!bitmapKey) return;
     const hit = cacheRef.current.get(bitmapKey);
     if (!hit) return;
-    paintCanvas(canvasRef.current, hit);
-    canvasRef.current.dataset.painted = String(page);
+    paintVisible(hit, page);
     setStatus('ready');
-  }, [bitmapKey, canvasRef, page]);
+  }, [bitmapKey, page]);
 
   useEffect(() => {
     if (!pdf || viewWidth < 2 || viewHeight < 2) return;
@@ -136,9 +167,8 @@ export function usePageRenderer({
         const currentKey = cacheKey(page, currentFit.cssWidth, currentFit.cssHeight, dpr);
         const protect = new Set<string>([currentKey]);
         const cached = cacheRef.current.get(currentKey);
-        if (cached && canvasRef.current) {
-          paintCanvas(canvasRef.current, cached);
-          canvasRef.current.dataset.painted = String(page);
+        if (cached) {
+          paintVisible(cached, page);
           setStatus('ready');
         } else {
           const bitmap = await renderPageBitmap(
@@ -156,10 +186,7 @@ export function usePageRenderer({
           }
           remember(cacheRef.current, currentKey, bitmap, protect);
           publishCache();
-          if (canvasRef.current) {
-            paintCanvas(canvasRef.current, bitmap);
-            canvasRef.current.dataset.painted = String(page);
-          }
+          paintVisible(bitmap, page);
           setStatus('ready');
         }
 
@@ -198,14 +225,49 @@ export function usePageRenderer({
 
     void run();
     return () => abort.abort();
-  }, [pdf, page, pageCount, viewWidth, viewHeight, zoom, padding, dpr, nonce, canvasRef]);
+  }, [pdf, page, pageCount, viewWidth, viewHeight, zoom, padding, dpr, nonce]);
+
+  useEffect(() => {
+    const dest = underCanvasRef?.current;
+    if (!dest || !underPage || underPage < 1 || underPage > pageCount) return;
+    const known = sizes[underPage] ?? sizesRef.current.get(underPage);
+    const width = layoutFit?.cssWidth ?? fit?.cssWidth;
+    const height = layoutFit?.cssHeight ?? fit?.cssHeight;
+    if (!known || !width || !height) return;
+    const neighborFit = fitPage({
+      pageWidth: known.width,
+      pageHeight: known.height,
+      viewWidth,
+      viewHeight,
+      zoom: layoutZoom,
+      padding,
+    });
+    const key = cacheKey(underPage, neighborFit.cssWidth, neighborFit.cssHeight, dpr);
+    const hit = cacheRef.current.get(key);
+    if (hit) {
+      paintCanvas(dest, hit);
+      dest.dataset.painted = String(underPage);
+      return;
+    }
+    if (!pdf) return;
+    const abort = new AbortController();
+    const target = underPage;
+    void (async () => {
+      const bitmap = await renderPageBitmap(pdf, target, neighborFit.cssWidth, neighborFit.cssHeight, dpr, abort.signal);
+      if (!bitmap || abort.signal.aborted || underCanvasRef.current !== dest) return;
+      remember(cacheRef.current, key, bitmap, new Set([key]));
+      paintCanvas(dest, bitmap);
+      dest.dataset.painted = String(target);
+    })();
+    return () => abort.abort();
+  }, [pdf, underPage, underCanvasRef, pageCount, sizes, layoutFit, fit, viewWidth, viewHeight, layoutZoom, padding, dpr]);
 
   const retry = () => {
     setStatus('loading');
     setNonce((current) => current + 1);
   };
 
-  return { fit, layoutFit, status, retry };
+  return { fit, layoutFit, pageSize: sizes[page] ?? null, status, retry };
 }
 
 export function paintCanvas(dest: HTMLCanvasElement, src: HTMLCanvasElement) {
