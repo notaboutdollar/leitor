@@ -611,7 +611,7 @@ export default function Reader({
     });
   }
 
-  const title = book?.title ?? initial?.title ?? 'Leitor';
+  const title = book?.title ?? initial?.title ?? 'Leitor de PDFs';
   const sheetHidden = status !== 'ready';
   const open = !error && ready && modeReady;
 

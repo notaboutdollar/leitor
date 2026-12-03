@@ -1,6 +1,6 @@
-# Leitor
+# Leitor de PDFs
 
-Leitor is an offline PDF reader for the browser. The interface is in Brazilian Portuguese. Books, reading position, zoom, bookmarks, and the theme stay in this browser (IndexedDB; a copy of the theme also sits in localStorage so the first frame opens in it). There is no account, server, or database.
+leitordepdfs is an offline PDF reader for the browser. The interface is in Brazilian Portuguese. Books, reading position, zoom, bookmarks, and the theme stay in this browser (IndexedDB; a copy of the theme also sits in localStorage so the first frame opens in it). There is no account, server, or database.
 
 ## Run
 

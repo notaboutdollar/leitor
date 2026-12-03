@@ -1,7 +1,7 @@
 {
-  "name": "Leitor",
-  "short_name": "Leitor",
-  "description": "Leitor de PDF offline, uma página de cada vez.",
+  "name": "Leitor de PDFs",
+  "short_name": "leitordepdfs",
+  "description": "Leitor de PDFs offline, uma página de cada vez.",
   "lang": "pt-BR",
   "dir": "ltr",
   "start_url": "/",

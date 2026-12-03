@@ -185,7 +185,7 @@ export function Library({
             <div className="brand">
               <LogoMark className="brand-mark" />
               <div className="brand-text">
-                <h1 className="wordmark">Leitor</h1>
+                <h1 className="wordmark">Leitor de PDFs</h1>
                 <p className="brand-sub">
                   {books === null ? 'Neste aparelho' : `${bookCountLabel(count)} neste aparelho`}
                 </p>

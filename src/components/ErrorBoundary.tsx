@@ -14,7 +14,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.failed) {
       return (
         <div className="fatal">
-          <p className="eyebrow">Leitor</p>
+          <p className="eyebrow">Leitor de PDFs</p>
           <h1>Algo quebrou ao abrir a página.</h1>
           <button type="button" className="btn btn-accent" onClick={() => window.location.reload()}>
             Recarregar

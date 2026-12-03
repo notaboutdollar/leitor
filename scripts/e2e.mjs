@@ -28,7 +28,7 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(baseUrl);
   await page.evaluate(() => document.fonts.ready);
-  await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+  await page.getByRole('heading', { name: 'Leitor de PDFs' }).waitFor();
 
   const viewport = await page.locator('meta[name="viewport"]').getAttribute('content');
   if (!viewport?.includes('user-scalable=no') || !viewport.includes('maximum-scale=1')) {
@@ -293,7 +293,7 @@ async function testDesktopZoomPan(browser) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(baseUrl);
     await page.evaluate(() => document.fonts.ready);
-    await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+    await page.getByRole('heading', { name: 'Leitor de PDFs' }).waitFor();
     await page.locator('input[type="file"]').setInputFiles(introPath);
     const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
     await openBook.waitFor();
@@ -387,7 +387,7 @@ async function testLayoutAndBookmarks(browser) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(baseUrl);
     await page.evaluate(() => document.fonts.ready);
-    await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+    await page.getByRole('heading', { name: 'Leitor de PDFs' }).waitFor();
     await page.locator('input[type="file"]').setInputFiles(introPath);
     const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
     await openBook.waitFor();
@@ -430,7 +430,7 @@ async function testLayoutAndBookmarks(browser) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(baseUrl);
   await page.evaluate(() => document.fonts.ready);
-  await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+  await page.getByRole('heading', { name: 'Leitor de PDFs' }).waitFor();
   await page.locator('input[type="file"]').setInputFiles(introPath);
   const openBook = page.getByRole('button', { name: /AI Superpowers,/ });
   await openBook.waitFor();
@@ -517,7 +517,7 @@ async function assertPageFitsChrome(page) {
 async function openFixture(page, { mode = 'text', pageNumber = 1 } = {}) {
   await page.goto(baseUrl);
   await page.evaluate(() => document.fonts.ready);
-  await page.getByRole('heading', { name: 'Leitor' }).waitFor();
+  await page.getByRole('heading', { name: 'Leitor de PDFs' }).waitFor();
   await page.locator('input[type="file"]').setInputFiles(pdfPath);
   const openBook = page.getByRole('button', { name: /Guia de leitura,/ });
   await openBook.waitFor();
@@ -573,7 +573,7 @@ async function canvasPixelWidth(page) {
 
 
 async function goToLibrary(page) {
-  const heading = page.getByRole('heading', { name: 'Leitor' });
+  const heading = page.getByRole('heading', { name: 'Leitor de PDFs' });
   if (await heading.isVisible()) return;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     await page.keyboard.press('Escape');

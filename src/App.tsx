@@ -61,11 +61,11 @@ export default function App() {
       if (color) meta.content = color;
     }
     if (screen.name === 'library') {
-      document.title = 'Leitor';
+      document.title = 'Leitor de PDFs';
       return;
     }
     const book = books?.find((item) => item.id === screen.id);
-    document.title = book ? `${book.title} · Leitor` : 'Leitor';
+    document.title = book ? `${book.title} · Leitor de PDFs` : 'Leitor de PDFs';
   }, [books, screen, theme]);
 
   const handleBook = useCallback((meta: BookMeta) => {

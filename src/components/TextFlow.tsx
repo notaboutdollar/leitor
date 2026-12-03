@@ -25,7 +25,7 @@ export function TextFlow({ page, status, hasText, blocks, onRetry, onPageFallbac
       {status === 'ready' && !hasText && (
         <div className="text-empty">
           <p>
-            Esta página não tem texto que o Leitor consiga extrair. Pode ser uma imagem digitalizada.
+            Esta página não tem texto que o Leitor de PDFs consiga extrair. Pode ser uma imagem digitalizada.
           </p>
           {onPageFallback && (
             <button type="button" className="btn btn-accent" onClick={onPageFallback}>
